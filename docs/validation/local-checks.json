@@ -89,11 +89,11 @@
     },
     "windows": {
       "built_locally": false,
-      "status": "native CI job configured, not executed on this branch"
+      "status": "Not built on the local macOS host; native GitHub Actions build, FFI tests and packaging passed (see remote_ci)."
     },
     "linux": {
       "built_locally": false,
-      "status": "native CI job configured, not executed on this branch"
+      "status": "Not built on the local macOS host; native GitHub Actions build, FFI tests and packaging passed (see remote_ci)."
     }
   },
   "not_validated": [
