@@ -169,5 +169,6 @@ jobs:
           HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
         run: |
           brew tap-new infomatrix/ci
+          mkdir -p "$(brew --repo infomatrix/ci)/Casks"
           cp Casks/infomatrix.rb "$(brew --repo infomatrix/ci)/Casks/infomatrix.rb"
           brew audit --cask --strict --online infomatrix/ci/infomatrix
