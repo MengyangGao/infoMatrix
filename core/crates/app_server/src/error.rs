@@ -34,6 +34,7 @@ impl IntoResponse for ApiError {
 impl From<StorageError> for ApiError {
     fn from(value: StorageError) -> Self {
         match value {
+            StorageError::InvalidInput(message) => Self::BadRequest(message),
             StorageError::NotFound => Self::NotFound("record not found".to_owned()),
             other => Self::Internal(other.to_string()),
         }

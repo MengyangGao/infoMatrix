@@ -6,7 +6,6 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
-ammonia = "4"
 app_core = { path = "../app_core" }
 axum.workspace = true
 chrono.workspace = true
@@ -16,7 +15,6 @@ models = { path = "../models" }
 notifications = { path = "../notifications" }
 opml = { path = "../opml" }
 parser = { path = "../parser" }
-pulldown-cmark = "0.13"
 reqwest.workspace = true
 scraper.workspace = true
 serde.workspace = true

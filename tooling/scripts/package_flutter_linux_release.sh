@@ -2,6 +2,8 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=tooling/scripts/release_common.sh
+source "$ROOT_DIR/tooling/scripts/release_common.sh"
 FLUTTER_DIR="${ROOT_DIR}/apps/flutter"
 CORE_DIR="${ROOT_DIR}/core"
 DIST_DIR="${ROOT_DIR}/dist"
@@ -17,7 +19,7 @@ rm -rf "${STAGE_DIR:?}/"*
 echo "[1/3] Building Flutter Linux app..."
 (
   cd "${FLUTTER_DIR}"
-  flutter build linux --release
+  flutter build linux --release --build-name "$INFOMATRIX_VERSION" --build-number "$INFOMATRIX_BUILD_NUMBER"
 )
 
 echo "[2/3] Building Rust FFI library..."
@@ -44,6 +46,8 @@ mkdir -p "${STAGE_DIR}/debroot/DEBIAN"
 mkdir -p "${STAGE_DIR}/debroot/opt/InfoMatrix"
 mkdir -p "${STAGE_DIR}/debroot/usr/bin"
 mkdir -p "${STAGE_DIR}/debroot/usr/share/applications"
+mkdir -p "${STAGE_DIR}/debroot/usr/share/icons/hicolor/256x256/apps"
+cp "$ROOT_DIR/apps/apple/Resources/macOS/Assets.xcassets/AppIcon.appiconset/app_icon_256.png" "${STAGE_DIR}/debroot/usr/share/icons/hicolor/256x256/apps/infomatrix.png"
 
 cp -R "${APP_DIR}/." "${STAGE_DIR}/debroot/opt/InfoMatrix/"
 ln -sf /opt/InfoMatrix/InfoMatrix "${STAGE_DIR}/debroot/usr/bin/infomatrix"
@@ -58,7 +62,7 @@ Categories=Network;Office;
 Terminal=false
 DESKTOP
 
-LINUX_VERSION="${INFOMATRIX_VERSION:-0.1.0}"
+LINUX_VERSION="$INFOMATRIX_VERSION"
 LINUX_VERSION="${LINUX_VERSION#v}"
 
 cat > "${STAGE_DIR}/debroot/DEBIAN/control" <<CONTROL
@@ -67,13 +71,14 @@ Version: ${LINUX_VERSION}
 Section: net
 Priority: optional
 Architecture: amd64
+Depends: libc6 (>= 2.39), libgtk-3-0t64 (>= 3.24), libstdc++6, libglib2.0-0t64
 Maintainer: Mengyang Gao <gao.mengyang@outlook.com>
 Description: InfoMatrix local-first reader
 CONTROL
 
 DEB_PATH="${RELEASE_DIR}/InfoMatrix-linux-x64.deb"
 rm -f "${DEB_PATH}"
-dpkg-deb --build "${STAGE_DIR}/debroot" "${DEB_PATH}" >/dev/null
+dpkg-deb --root-owner-group --build "${STAGE_DIR}/debroot" "${DEB_PATH}" >/dev/null
 
 TAR_PATH="${RELEASE_DIR}/InfoMatrix-linux-x64.tar.gz"
 rm -f "${TAR_PATH}"
@@ -82,3 +87,5 @@ tar -czf "${TAR_PATH}" -C "${STAGE_DIR}" "$(basename "${APP_DIR}")"
 echo "Done: ${APP_DIR}"
 echo "Done: ${DEB_PATH}"
 echo "Done: ${TAR_PATH}"
+
+python3 "$ROOT_DIR/tooling/scripts/release_manifest.py" linux "$RELEASE_DIR" --signing unsigned

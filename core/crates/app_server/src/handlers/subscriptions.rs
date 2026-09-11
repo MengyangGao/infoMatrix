@@ -73,8 +73,9 @@ pub(crate) async fn add_subscription(
                     .get(reqwest::header::LAST_MODIFIED)
                     .and_then(|value| value.to_str().ok())
                     .map(ToOwned::to_owned);
-                let probe_bytes =
-                    response.bytes().await.map_err(|err| ApiError::Internal(err.to_string()))?;
+                let probe_bytes = fetcher::read_body_limited(response, fetcher::MAX_DOCUMENT_BYTES)
+                    .await
+                    .map_err(|err| ApiError::Internal(err.to_string()))?;
                 parse_feed("add_subscription", &probe_bytes, probe_content_type.as_deref())
                     .ok()
                     .and_then(|parsed| {
@@ -150,8 +151,9 @@ pub(crate) async fn subscribe_input(
                     .get(reqwest::header::LAST_MODIFIED)
                     .and_then(|value| value.to_str().ok())
                     .map(ToOwned::to_owned);
-                let probe_bytes =
-                    probe.bytes().await.map_err(|err| ApiError::Internal(err.to_string()))?;
+                let probe_bytes = fetcher::read_body_limited(probe, fetcher::MAX_DOCUMENT_BYTES)
+                    .await
+                    .map_err(|err| ApiError::Internal(err.to_string()))?;
                 let parsed_direct =
                     parse_feed("direct_probe", &probe_bytes, probe_content_type.as_deref()).ok();
                 if let Some(parsed) = parsed_direct {

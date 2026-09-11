@@ -1,6 +1,7 @@
 //! SQLite storage and persistence APIs.
 
 use chrono::{DateTime, Utc};
+mod sync_replay;
 use models::{
     DigestPolicy, EntryKind, EntrySource, EntrySourceKind, FeedHealthState, FeedType,
     GlobalNotificationSettings, ItemScopeCounts, ItemState, ItemStatePatch, NewEntry, NewFeed,
@@ -286,6 +287,8 @@ struct SyncFeedMembershipPayload {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct SyncItemStatePayload {
+    #[serde(default)]
+    feed_url: Option<String>,
     item_id: Option<String>,
     canonical_url: Option<String>,
     external_item_id: Option<String>,
@@ -320,6 +323,7 @@ struct SyncGroupRefreshSettingsPayload {
 
 #[derive(Debug, Clone)]
 struct EntrySyncIdentity {
+    feed_url: Option<String>,
     canonical_url: Option<String>,
     external_item_id: Option<String>,
 }
@@ -393,6 +397,9 @@ pub struct ItemDetailRow {
 /// Storage-layer errors.
 #[derive(Debug, Error)]
 pub enum StorageError {
+    /// Invalid user input.
+    #[error("invalid input: {0}")]
+    InvalidInput(String),
     /// SQLite error.
     #[error("sqlite error: {0}")]
     Sqlite(#[from] rusqlite::Error),
@@ -437,9 +444,42 @@ pub enum ItemListFilter {
 }
 
 impl Storage {
+    fn write_batch<T>(
+        &mut self,
+        operation: impl FnOnce(&mut Self) -> Result<T, StorageError>,
+    ) -> Result<T, StorageError> {
+        let name = format!("write_{}", Uuid::now_v7().simple());
+        self.conn.execute_batch(&format!("SAVEPOINT {name}"))?;
+        match operation(self) {
+            Ok(value) => {
+                self.conn.execute_batch(&format!("RELEASE {name}"))?;
+                Ok(value)
+            }
+            Err(error) => {
+                self.conn.execute_batch(&format!("ROLLBACK TO {name}; RELEASE {name}"))?;
+                Err(error)
+            }
+        }
+    }
+
+    fn write_shared<T>(
+        &self,
+        operation: impl FnOnce(&Self) -> Result<T, StorageError>,
+    ) -> Result<T, StorageError> {
+        let tx =
+            if self.conn.is_autocommit() { Some(self.conn.unchecked_transaction()?) } else { None };
+        let value = operation(self)?;
+        if let Some(tx) = tx {
+            tx.commit()?;
+        }
+        Ok(value)
+    }
+
     /// Open database from path.
     pub fn open(path: &str) -> Result<Self, StorageError> {
         let conn = Connection::open(path)?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.execute_batch("PRAGMA foreign_keys = ON;")?;
         Ok(Self { conn, sync_events_suppressed: Arc::new(AtomicBool::new(false)) })
     }
@@ -447,27 +487,52 @@ impl Storage {
     /// Open in-memory database (mostly for tests).
     pub fn open_in_memory() -> Result<Self, StorageError> {
         let conn = Connection::open_in_memory()?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.execute_batch("PRAGMA foreign_keys = ON;")?;
         Ok(Self { conn, sync_events_suppressed: Arc::new(AtomicBool::new(false)) })
     }
 
-    /// Apply schema migrations.
+    /// Apply the historical schema once, then ordered versioned migrations.
+    /// Existing unified databases must never re-import deleted legacy items.
     pub fn migrate(&self) -> Result<(), StorageError> {
-        self.conn.execute_batch(include_str!("../migrations/0001_init.sql"))?;
-        self.conn.execute_batch(include_str!("../migrations/0002_notifications.sql"))?;
-        self.conn.execute_batch(include_str!("../migrations/0004_refresh_rules.sql"))?;
-        self.ensure_notification_settings_digest_max_items_column()?;
-        self.ensure_feed_auto_full_text_column()?;
-        self.conn.execute(
-            "INSERT INTO item_search (item_id, title, summary, content_text)
+        const SCHEMA_VERSION: i64 = 5;
+        let version: i64 = self.conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if version == SCHEMA_VERSION {
+            return Ok(());
+        }
+        if version > SCHEMA_VERSION {
+            return Err(StorageError::Serialization(
+                "database was created by a newer InfoMatrix version".into(),
+            ));
+        }
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        // Recheck after acquiring the write lock; another process may have migrated it.
+        let version: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if version == 0 {
+            let already_unified: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='entries')",
+                [],
+                |row| row.get(0),
+            )?;
+            tx.execute_batch(include_str!("../migrations/0001_init.sql"))?;
+            tx.execute_batch(include_str!("../migrations/0002_notifications.sql"))?;
+            tx.execute_batch(include_str!("../migrations/0004_refresh_rules.sql"))?;
+            self.ensure_notification_settings_digest_max_items_column()?;
+            self.ensure_feed_auto_full_text_column()?;
+            if !already_unified {
+                self.conn.execute(
+                    "INSERT INTO item_search (item_id, title, summary, content_text)
              SELECT i.id, i.title, i.summary, c.content_text
              FROM items i
              LEFT JOIN item_contents c ON c.item_id = i.id
              WHERE NOT EXISTS (SELECT 1 FROM item_search s WHERE s.item_id = i.id)",
-            [],
-        )?;
-        self.conn.execute(
-            "INSERT OR IGNORE INTO entries (
+                    [],
+                )?;
+                self.conn.execute(
+                    "INSERT OR IGNORE INTO entries (
                 id, kind, external_item_id, canonical_url, title, author, summary,
                 published_at, updated_at, raw_hash, dedup_reason, duplicate_of_entry_id,
                 created_at, row_updated_at
@@ -489,10 +554,10 @@ impl Storage {
                 i.row_updated_at
              FROM items i
              WHERE NOT EXISTS (SELECT 1 FROM entries e WHERE e.id = i.id)",
-            [],
-        )?;
-        self.conn.execute(
-            "INSERT OR IGNORE INTO entry_contents (
+                    [],
+                )?;
+                self.conn.execute(
+                    "INSERT OR IGNORE INTO entry_contents (
                 entry_id, content_html, content_text, created_at, updated_at
              )
              SELECT
@@ -503,10 +568,10 @@ impl Storage {
                 c.updated_at
              FROM item_contents c
              WHERE NOT EXISTS (SELECT 1 FROM entry_contents ec WHERE ec.entry_id = c.item_id)",
-            [],
-        )?;
-        self.conn.execute(
-            "INSERT OR IGNORE INTO entry_states (
+                    [],
+                )?;
+                self.conn.execute(
+                    "INSERT OR IGNORE INTO entry_states (
                 entry_id, is_read, is_starred, is_saved_for_later, is_archived,
                 read_at, starred_at, saved_for_later_at, created_at, updated_at
              )
@@ -523,9 +588,9 @@ impl Storage {
                 s.updated_at
              FROM item_states s
              WHERE NOT EXISTS (SELECT 1 FROM entry_states es WHERE es.entry_id = s.item_id)",
-            [],
-        )?;
-        self.conn.execute(
+                    [],
+                )?;
+                self.conn.execute(
             "INSERT OR IGNORE INTO entry_sources (
                 id, entry_id, source_kind, source_id, source_url, source_title, created_at, updated_at
              )
@@ -543,14 +608,21 @@ impl Storage {
              WHERE NOT EXISTS (SELECT 1 FROM entry_sources es WHERE es.entry_id = i.id)",
             [],
         )?;
-        self.conn.execute(
-            "INSERT OR IGNORE INTO entry_search (entry_id, title, summary, content_text)
+            }
+            self.conn.execute(
+                "INSERT OR IGNORE INTO entry_search (entry_id, title, summary, content_text)
              SELECT e.id, e.title, e.summary, ec.content_text
              FROM entries e
              LEFT JOIN entry_contents ec ON ec.entry_id = e.id
              WHERE NOT EXISTS (SELECT 1 FROM entry_search s WHERE s.entry_id = e.id)",
-            [],
-        )?;
+                [],
+            )?;
+        }
+        if version < 5 {
+            tx.execute_batch(include_str!("../migrations/0005_sync_receipts.sql"))?;
+        }
+        tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -592,49 +664,33 @@ impl Storage {
         item_id: Option<&str>,
         canonical_url: Option<&str>,
         external_item_id: Option<&str>,
+        feed_url: Option<&str>,
     ) -> Result<Option<String>, StorageError> {
-        if let Some(item_id) = item_id {
-            let existing = self
-                .conn
-                .query_row(
-                    "SELECT id FROM entries WHERE id = ?1 LIMIT 1",
-                    params![item_id],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            if existing.is_some() {
-                return Ok(existing);
+        // Never choose an arbitrary article when old events lack a subscription scope.
+        for (column, value) in [
+            ("e.id", item_id),
+            ("e.external_item_id", external_item_id),
+            ("e.canonical_url", canonical_url),
+        ] {
+            let Some(value) = value.filter(|value| !value.is_empty()) else {
+                continue;
+            };
+            let mut stmt = self.conn.prepare(&format!(
+                "SELECT DISTINCT e.id FROM entries e
+                 LEFT JOIN entry_sources s ON s.entry_id=e.id
+                 LEFT JOIN feeds f ON f.id=s.source_id AND s.source_kind='feed'
+                 WHERE {column}=?1 AND (?2 IS NULL OR f.feed_url=?2) LIMIT 2"
+            ))?;
+            let rows = stmt
+                .query_map(params![value, feed_url], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            if rows.len() == 1 {
+                return Ok(rows.into_iter().next());
+            }
+            if rows.len() > 1 {
+                return Ok(None);
             }
         }
-
-        if let Some(canonical_url) = canonical_url {
-            let existing = self
-                .conn
-                .query_row(
-                    "SELECT id FROM entries WHERE canonical_url = ?1 LIMIT 1",
-                    params![canonical_url],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            if existing.is_some() {
-                return Ok(existing);
-            }
-        }
-
-        if let Some(external_item_id) = external_item_id {
-            let existing = self
-                .conn
-                .query_row(
-                    "SELECT id FROM entries WHERE external_item_id = ?1 LIMIT 1",
-                    params![external_item_id],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            if existing.is_some() {
-                return Ok(existing);
-            }
-        }
-
         Ok(None)
     }
 
@@ -644,13 +700,16 @@ impl Storage {
     ) -> Result<Option<EntrySyncIdentity>, StorageError> {
         self.conn
             .query_row(
-                "SELECT e.canonical_url, e.external_item_id
+                "SELECT e.canonical_url, e.external_item_id, f.feed_url
                  FROM entries e
+                 LEFT JOIN entry_sources s ON s.entry_id=e.id
+                 LEFT JOIN feeds f ON f.id=s.source_id AND s.source_kind='feed'
                  WHERE e.id = ?1
                  LIMIT 1",
                 params![item_id],
                 |row| {
                     Ok(EntrySyncIdentity {
+                        feed_url: row.get(2)?,
                         canonical_url: row.get(0)?,
                         external_item_id: row.get(1)?,
                     })
@@ -745,6 +804,10 @@ impl Storage {
 
     /// Upsert feed and return feed id.
     pub fn upsert_feed(&self, new_feed: &NewFeed) -> Result<String, StorageError> {
+        self.write_shared(|db| db.upsert_feed_inner(new_feed))
+    }
+
+    fn upsert_feed_inner(&self, new_feed: &NewFeed) -> Result<String, StorageError> {
         let existing: Option<String> = self
             .conn
             .query_row(
@@ -757,37 +820,38 @@ impl Storage {
         let now = Utc::now().to_rfc3339();
 
         if let Some(feed_id) = existing {
-            let current_auto_full_text = self
-                .conn
-                .query_row(
-                    "SELECT auto_full_text FROM feeds WHERE id = ?1 LIMIT 1",
-                    params![&feed_id],
-                    |row| row.get::<_, i64>(0),
-                )
-                .unwrap_or(1);
+            let current = self.get_feed(&feed_id)?;
+            let site_url = new_feed.site_url.clone().or(current.site_url.clone());
+            let title = new_feed.title.clone().or(current.title.clone());
+            let feed_type = if new_feed.feed_type == FeedType::Unknown {
+                current.feed_type
+            } else {
+                new_feed.feed_type
+            };
+            if site_url == current.site_url
+                && title == current.title
+                && feed_type == current.feed_type
+            {
+                return Ok(feed_id);
+            }
             self.conn.execute(
-                "UPDATE feeds
-                 SET site_url = COALESCE(?1, site_url),
-                     title = COALESCE(?2, title),
-                     feed_type = ?3,
-                     updated_at = ?4
-                 WHERE id = ?5",
+                "UPDATE feeds SET site_url=?1, title=?2, feed_type=?3, updated_at=?4 WHERE id=?5",
                 params![
-                    new_feed.site_url.as_ref().map(|v| v.as_str()),
-                    new_feed.title.as_deref(),
-                    feed_type_to_str(new_feed.feed_type),
+                    site_url.as_ref().map(Url::as_str),
+                    title,
+                    feed_type_to_str(feed_type),
                     now,
-                    feed_id,
+                    feed_id
                 ],
             )?;
             let payload_json = serde_json::to_string(&SyncFeedPayload {
-                feed_url: new_feed.feed_url.as_str().to_owned(),
-                site_url: new_feed.site_url.as_ref().map(|v| v.as_str().to_owned()),
-                title: new_feed.title.clone(),
-                feed_type: new_feed.feed_type,
-                auto_full_text: Some(current_auto_full_text != 0),
+                feed_url: new_feed.feed_url.to_string(),
+                site_url: site_url.map(Into::into),
+                title,
+                feed_type,
+                auto_full_text: Some(current.auto_full_text),
             })
-            .map_err(|err| StorageError::Serialization(err.to_string()))?;
+            .map_err(|error| StorageError::Serialization(error.to_string()))?;
             self.append_sync_event_if_enabled(
                 "feed",
                 new_feed.feed_url.as_str(),
@@ -936,6 +1000,10 @@ impl Storage {
 
     /// Delete one feed by id.
     pub fn delete_feed(&self, feed_id: &str) -> Result<(), StorageError> {
+        self.write_shared(|db| db.delete_feed_inner(feed_id))
+    }
+
+    fn delete_feed_inner(&self, feed_id: &str) -> Result<(), StorageError> {
         let feed_url: Option<String> = self
             .conn
             .query_row(
@@ -965,11 +1033,73 @@ impl Storage {
         Ok(())
     }
 
+    /// Edit a note without replacing its read/star/archive state.
+    pub fn update_note(
+        &mut self,
+        entry_id: &str,
+        title: &str,
+        body: &str,
+    ) -> Result<ItemDetailRow, StorageError> {
+        let detail = self.get_item_detail(entry_id)?;
+        if detail.kind != EntryKind::Note {
+            return Err(StorageError::InvalidInput("only notes can be edited".into()));
+        }
+        if body.trim().is_empty() || body.len() > 1024 * 1024 || title.len() > 4096 {
+            return Err(StorageError::InvalidInput(
+                "a note needs text, with at most 1 MiB of content and a 4096-byte title".into(),
+            ));
+        }
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        hash.update(title.as_bytes());
+        hash.update([0]);
+        hash.update(body.as_bytes());
+        self.upsert_entries(&[NewEntry {
+            id: Some(entry_id.to_owned()),
+            kind: EntryKind::Note,
+            source: EntrySource {
+                source_kind: detail.source_kind,
+                source_id: detail.source_id,
+                source_url: detail.source_url,
+                source_title: None,
+            },
+            external_item_id: None,
+            canonical_url: detail.canonical_url,
+            title: if title.trim().is_empty() {
+                "Untitled note".into()
+            } else {
+                title.trim().to_owned()
+            },
+            author: None,
+            summary: None,
+            content_html: None,
+            content_text: Some(body.to_owned()),
+            published_at: detail.published_at.and_then(parse_datetime),
+            updated_at: Some(Utc::now()),
+            raw_hash: format!("{:x}", hash.finalize()),
+            dedup_reason: None,
+            duplicate_of_entry_id: None,
+        }])?;
+        self.get_item_detail(entry_id)
+    }
+
     /// Delete a unified entry and its dependent rows.
     pub fn delete_entry(&self, entry_id: &str) -> Result<(), StorageError> {
+        let tx =
+            if self.conn.is_autocommit() { Some(self.conn.unchecked_transaction()?) } else { None };
         let affected = self.conn.execute("DELETE FROM entries WHERE id = ?1", params![entry_id])?;
         if affected == 0 {
             return Err(StorageError::NotFound);
+        }
+        self.conn.execute("DELETE FROM items WHERE id=?1", params![entry_id])?;
+        self.append_sync_event_if_enabled(
+            "entry",
+            entry_id,
+            "deleted",
+            &json!({"id": entry_id}).to_string(),
+        )?;
+        if let Some(tx) = tx {
+            tx.commit()?;
         }
         Ok(())
     }
@@ -1036,6 +1166,14 @@ impl Storage {
         feed_id: &str,
         title: Option<&str>,
     ) -> Result<(), StorageError> {
+        self.write_shared(|db| db.update_feed_title_inner(feed_id, title))
+    }
+
+    fn update_feed_title_inner(
+        &self,
+        feed_id: &str,
+        title: Option<&str>,
+    ) -> Result<(), StorageError> {
         let affected = self.conn.execute(
             "UPDATE feeds SET title = NULLIF(TRIM(?1), ''), updated_at = ?2 WHERE id = ?3",
             params![title, Utc::now().to_rfc3339(), feed_id],
@@ -1060,6 +1198,14 @@ impl Storage {
 
     /// Update whether a feed should auto-fetch full text.
     pub fn update_feed_auto_full_text(
+        &self,
+        feed_id: &str,
+        enabled: bool,
+    ) -> Result<(), StorageError> {
+        self.write_shared(|db| db.update_feed_auto_full_text_inner(feed_id, enabled))
+    }
+
+    fn update_feed_auto_full_text_inner(
         &self,
         feed_id: &str,
         enabled: bool,
@@ -1102,6 +1248,10 @@ impl Storage {
 
     /// Create (or return existing) group by name.
     pub fn create_group(&self, name: &str) -> Result<FeedGroupRow, StorageError> {
+        self.write_shared(|db| db.create_group_inner(name))
+    }
+
+    fn create_group_inner(&self, name: &str) -> Result<FeedGroupRow, StorageError> {
         let trimmed = name.trim();
         if trimmed.is_empty() {
             return Err(StorageError::Serialization("group name is empty".to_owned()));
@@ -1132,6 +1282,15 @@ impl Storage {
 
     /// Delete a feed group.
     pub fn delete_group(&self, group_id: &str) -> Result<(), StorageError> {
+        self.write_shared(|db| db.delete_group_inner(group_id))
+    }
+
+    fn delete_group_inner(&self, group_id: &str) -> Result<(), StorageError> {
+        let name: String = self.conn.query_row(
+            "SELECT name FROM feed_groups WHERE id=?1",
+            params![group_id],
+            |row| row.get(0),
+        )?;
         let affected_feeds = self.list_feed_ids_for_group(group_id)?;
         let affected =
             self.conn.execute("DELETE FROM feed_groups WHERE id = ?1", params![group_id])?;
@@ -1141,6 +1300,12 @@ impl Storage {
         for feed_id in affected_feeds {
             let _ = self.recalculate_feed_refresh_schedule(&feed_id);
         }
+        self.append_sync_event_if_enabled(
+            "feed_group",
+            group_id,
+            "deleted",
+            &json!({"name": name}).to_string(),
+        )?;
         Ok(())
     }
 
@@ -1150,7 +1315,15 @@ impl Storage {
         feed_id: &str,
         group_id: Option<&str>,
     ) -> Result<(), StorageError> {
-        let tx = self.conn.transaction()?;
+        self.write_batch(|db| db.set_feed_group_inner(feed_id, group_id))
+    }
+
+    fn set_feed_group_inner(
+        &mut self,
+        feed_id: &str,
+        group_id: Option<&str>,
+    ) -> Result<(), StorageError> {
+        let tx = self.conn.savepoint()?;
         tx.execute("DELETE FROM group_memberships WHERE feed_id = ?1", params![feed_id])?;
         if let Some(group_id) = group_id {
             tx.execute(
@@ -1221,6 +1394,14 @@ impl Storage {
         feed_id: &str,
         settings: &RefreshSettings,
     ) -> Result<RefreshSettingsRow, StorageError> {
+        self.write_batch(|db| db.upsert_feed_refresh_settings_inner(feed_id, settings))
+    }
+
+    fn upsert_feed_refresh_settings_inner(
+        &mut self,
+        feed_id: &str,
+        settings: &RefreshSettings,
+    ) -> Result<RefreshSettingsRow, StorageError> {
         let now = Utc::now().to_rfc3339();
         self.conn.execute(
             "INSERT INTO feed_refresh_settings (
@@ -1257,6 +1438,10 @@ impl Storage {
 
     /// Delete explicit per-feed auto-refresh settings so the feed falls back to inheritance.
     pub fn delete_feed_refresh_settings(&mut self, feed_id: &str) -> Result<(), StorageError> {
+        self.write_batch(|db| db.delete_feed_refresh_settings_inner(feed_id))
+    }
+
+    fn delete_feed_refresh_settings_inner(&mut self, feed_id: &str) -> Result<(), StorageError> {
         let affected = self
             .conn
             .execute("DELETE FROM feed_refresh_settings WHERE feed_id = ?1", params![feed_id])?;
@@ -1308,6 +1493,14 @@ impl Storage {
         group_id: &str,
         settings: &RefreshSettings,
     ) -> Result<RefreshSettingsRow, StorageError> {
+        self.write_batch(|db| db.upsert_group_refresh_settings_inner(group_id, settings))
+    }
+
+    fn upsert_group_refresh_settings_inner(
+        &mut self,
+        group_id: &str,
+        settings: &RefreshSettings,
+    ) -> Result<RefreshSettingsRow, StorageError> {
         let now = Utc::now().to_rfc3339();
         self.conn.execute(
             "INSERT INTO group_refresh_settings (
@@ -1328,11 +1521,26 @@ impl Storage {
         for feed_id in self.list_feed_ids_for_group(group_id)? {
             let _ = self.recalculate_feed_refresh_schedule(&feed_id);
         }
+        let name: String = self.conn.query_row(
+            "SELECT name FROM feed_groups WHERE id=?1",
+            params![group_id],
+            |row| row.get(0),
+        )?;
+        self.append_sync_event_if_enabled(
+            "group_refresh_settings",
+            group_id,
+            "updated",
+            &json!({"group_name": name, "settings": row.settings}).to_string(),
+        )?;
         Ok(row)
     }
 
     /// Delete explicit per-group auto-refresh settings so the group falls back to inheritance.
     pub fn delete_group_refresh_settings(&mut self, group_id: &str) -> Result<(), StorageError> {
+        self.write_batch(|db| db.delete_group_refresh_settings_inner(group_id))
+    }
+
+    fn delete_group_refresh_settings_inner(&mut self, group_id: &str) -> Result<(), StorageError> {
         let affected_feeds = self.list_feed_ids_for_group(group_id)?;
         let group_name: Option<String> = self
             .conn
@@ -1462,7 +1670,7 @@ impl Storage {
     /// Set one primary icon URL for a feed.
     pub fn set_feed_icon(&mut self, feed_id: &str, source_url: &str) -> Result<(), StorageError> {
         let now = Utc::now().to_rfc3339();
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         tx.execute("DELETE FROM icons WHERE feed_id = ?1", params![feed_id])?;
         tx.execute(
             "INSERT INTO icons (
@@ -1486,7 +1694,7 @@ impl Storage {
         local_path: &str,
     ) -> Result<(), StorageError> {
         let now = Utc::now().to_rfc3339();
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         tx.execute("DELETE FROM icons WHERE feed_id = ?1", params![feed_id])?;
         tx.execute(
             "INSERT INTO icons (
@@ -1602,6 +1810,14 @@ impl Storage {
         feed_id: &str,
         settings: &NotificationSettings,
     ) -> Result<FeedNotificationSettingsRow, StorageError> {
+        self.write_batch(|db| db.upsert_notification_settings_inner(feed_id, settings))
+    }
+
+    fn upsert_notification_settings_inner(
+        &mut self,
+        feed_id: &str,
+        settings: &NotificationSettings,
+    ) -> Result<FeedNotificationSettingsRow, StorageError> {
         let now = Utc::now().to_rfc3339();
         self.conn.execute(
             "INSERT INTO notification_settings (
@@ -1709,6 +1925,13 @@ impl Storage {
 
     /// Persist global notification defaults in app settings.
     pub fn set_global_notification_settings(
+        &self,
+        settings: &GlobalNotificationSettings,
+    ) -> Result<(), StorageError> {
+        self.write_shared(|db| db.set_global_notification_settings_inner(settings))
+    }
+
+    fn set_global_notification_settings_inner(
         &self,
         settings: &GlobalNotificationSettings,
     ) -> Result<(), StorageError> {
@@ -1919,7 +2142,7 @@ impl Storage {
         attempt: &notifications::RefreshAttempt,
     ) -> Result<(), StorageError> {
         let current_feed = self.get_feed(&attempt.feed_id)?;
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         let failure_count = current_feed.failure_count;
         tx.execute(
             "INSERT INTO refresh_attempts (
@@ -2119,9 +2342,33 @@ impl Storage {
         }
     }
 
+    /// Preserve existing article identities when importing a pre-scoping database.
+    pub fn persisted_item_id(&self, item: &NormalizedItem) -> Result<Option<String>, StorageError> {
+        let (column, identity) =
+            if let Some(id) = item.external_item_id.as_deref().filter(|id| !id.is_empty()) {
+                ("external_item_id", id)
+            } else if let Some(url) = item.canonical_url.as_ref() {
+                ("canonical_url", url.as_str())
+            } else {
+                return Ok(None);
+            };
+        self.conn
+            .query_row(
+                &format!(
+                    "SELECT e.id FROM entries e JOIN entry_sources s ON s.entry_id=e.id
+             WHERE e.kind='article' AND s.source_kind='feed' AND s.source_id=?1 AND e.{column}=?2
+             ORDER BY e.created_at, e.id LIMIT 1"
+                ),
+                params![item.source_feed_id, identity],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(StorageError::Sqlite)
+    }
+
     /// Persist normalized RSS items by converting them into unified entries.
     pub fn upsert_items(&mut self, items: &[NormalizedItem]) -> Result<(), StorageError> {
-        let entries: Vec<NewEntry> = items
+        let mut entries: Vec<NewEntry> = items
             .iter()
             .map(|item| NewEntry {
                 id: Some(item.id.clone()),
@@ -2146,12 +2393,23 @@ impl Storage {
                 duplicate_of_entry_id: item.duplicate_of_item_id.clone(),
             })
             .collect();
+        for (entry, item) in entries.iter_mut().zip(items) {
+            if item.id.starts_with("itm_") {
+                if let Some(existing) = self.persisted_item_id(item)? {
+                    entry.id = Some(existing);
+                }
+            }
+        }
         self.upsert_entries(&entries)
     }
 
     /// Persist unified entries and create default state rows if needed.
     pub fn upsert_entries(&mut self, entries: &[NewEntry]) -> Result<(), StorageError> {
-        let tx = self.conn.transaction()?;
+        self.write_batch(|db| db.upsert_entries_inner(entries))
+    }
+
+    fn upsert_entries_inner(&mut self, entries: &[NewEntry]) -> Result<(), StorageError> {
+        let tx = self.conn.savepoint()?;
         let mut sync_events = Vec::new();
 
         for entry in entries {
@@ -2163,6 +2421,18 @@ impl Storage {
                 |row| row.get::<_, i64>(0),
             )? != 0;
 
+            if existed && entry.source.source_kind == EntrySourceKind::Feed {
+                let same_source: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM entry_sources WHERE entry_id=?1 AND source_kind='feed' AND source_id=?2)",
+                    params![entry_id, entry.source.source_id], |row| row.get(0))?;
+                if !same_source {
+                    return Err(StorageError::Serialization(
+                        "article ID conflicts with another source".into(),
+                    ));
+                }
+            }
+            let content_origin =
+                if entry.source.source_kind == EntrySourceKind::Feed { "feed" } else { "manual" };
             tx.execute(
                 "INSERT INTO entries (
                     id, kind, external_item_id, canonical_url, title, author, summary,
@@ -2201,19 +2471,20 @@ impl Storage {
             )?;
 
             tx.execute(
-                "INSERT INTO entry_contents (entry_id, content_html, content_text, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5)
+                "INSERT INTO entry_contents (entry_id, content_html, content_text, created_at, updated_at, content_origin)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                  ON CONFLICT(entry_id) DO UPDATE SET
-                   content_html = excluded.content_html,
-                   content_text = excluded.content_text,
+                   content_html = CASE WHEN content_origin='extracted' AND excluded.content_origin='feed' THEN entry_contents.content_html ELSE excluded.content_html END,
+                   content_text = CASE WHEN content_origin='extracted' AND excluded.content_origin='feed' THEN entry_contents.content_text ELSE excluded.content_text END,
+                   content_origin = CASE WHEN content_origin='extracted' AND excluded.content_origin='feed' THEN 'extracted' ELSE excluded.content_origin END,
                    updated_at = excluded.updated_at",
-                params![entry_id, entry.content_html, entry.content_text, now, now],
+                params![entry_id, entry.content_html, entry.content_text, now, now, content_origin],
             )?;
             tx.execute("DELETE FROM entry_search WHERE entry_id = ?1", params![entry_id])?;
             tx.execute(
                 "INSERT INTO entry_search (entry_id, title, summary, content_text)
-                 VALUES (?1, ?2, ?3, ?4)",
-                params![entry_id, entry.title, entry.summary, entry.content_text],
+                 SELECT ?1, ?2, ?3, content_text FROM entry_contents WHERE entry_id=?1",
+                params![entry_id, entry.title, entry.summary],
             )?;
 
             tx.execute(
@@ -2335,6 +2606,11 @@ impl Storage {
         kind: Option<EntryKind>,
     ) -> Result<Vec<ItemSummaryRow>, StorageError> {
         let pattern = to_fts_query(search_query);
+        let cjk_phrase = search_query.map(str::trim).filter(|query| {
+            query
+                .chars()
+                .any(|ch| matches!(ch as u32, 0x3040..=0x30ff | 0x3400..=0x9fff | 0xac00..=0xd7af))
+        });
         let filter_label = match filter {
             ItemListFilter::All => "all",
             ItemListFilter::Unread => "unread",
@@ -2374,6 +2650,7 @@ impl Storage {
                AND (?4 IS NULL OR e.kind = ?4)
                AND (
                  ?3 IS NULL
+                 OR (?6 IS NOT NULL AND instr(e.title || ' ' || COALESCE(e.summary, '') || ' ' || COALESCE(c.content_text, ''), ?6) > 0)
                  OR EXISTS(
                     SELECT 1
                     FROM entry_search
@@ -2381,12 +2658,19 @@ impl Storage {
                       AND entry_search MATCH ?3
                  )
                )
-             ORDER BY e.published_at DESC NULLS LAST, e.row_updated_at DESC
+             ORDER BY e.published_at DESC NULLS LAST, e.row_updated_at DESC, e.id
              LIMIT ?5",
         )?;
 
         let rows = statement.query_map(
-            params![feed_id, filter_label, pattern, kind_label, limit as i64],
+            params![
+                feed_id,
+                filter_label,
+                pattern,
+                kind_label,
+                limit.clamp(1, 5000) as i64,
+                cjk_phrase
+            ],
             map_item_summary_row,
         )?;
 
@@ -2459,14 +2743,24 @@ impl Storage {
         content_html: Option<&str>,
         content_text: Option<&str>,
     ) -> Result<(), StorageError> {
+        self.write_batch(|db| db.upsert_item_content_inner(item_id, content_html, content_text))
+    }
+
+    fn upsert_item_content_inner(
+        &mut self,
+        item_id: &str,
+        content_html: Option<&str>,
+        content_text: Option<&str>,
+    ) -> Result<(), StorageError> {
         let now = Utc::now().to_rfc3339();
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
         tx.execute(
-            "INSERT INTO entry_contents (entry_id, content_html, content_text, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO entry_contents (entry_id, content_html, content_text, created_at, updated_at, content_origin)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'extracted')
              ON CONFLICT(entry_id) DO UPDATE SET
                content_html = COALESCE(?2, entry_contents.content_html),
                content_text = COALESCE(?3, entry_contents.content_text),
+               content_origin = 'extracted',
                updated_at = ?5",
             params![item_id, content_html, content_text, now, now],
         )?;
@@ -2531,7 +2825,7 @@ impl Storage {
             None
         };
 
-        let tx = self.conn.transaction()?;
+        let tx = self.conn.savepoint()?;
 
         tx.execute(
             "UPDATE feeds
@@ -2582,6 +2876,14 @@ impl Storage {
 
     /// Update item state flags with timestamp semantics.
     pub fn patch_item_state(
+        &self,
+        item_id: &str,
+        patch: &ItemStatePatch,
+    ) -> Result<ItemState, StorageError> {
+        self.write_shared(|db| db.patch_item_state_inner(item_id, patch))
+    }
+
+    fn patch_item_state_inner(
         &self,
         item_id: &str,
         patch: &ItemStatePatch,
@@ -2647,6 +2949,7 @@ impl Storage {
             let sync_identity = self.get_entry_sync_identity(item_id)?;
             let payload_json = json!({
                 "item_id": item_id,
+                "feed_url": sync_identity.as_ref().and_then(|value| value.feed_url.clone()),
                 "canonical_url": sync_identity.as_ref().and_then(|value| value.canonical_url.clone()),
                 "external_item_id": sync_identity.as_ref().and_then(|value| value.external_item_id.clone()),
                 "is_read": current.is_read,
@@ -2663,7 +2966,10 @@ impl Storage {
     }
 
     /// Apply a batch of remote sync events to the local database.
-    pub fn apply_sync_events(&mut self, events: &[SyncEventRecord]) -> Result<usize, StorageError> {
+    fn apply_sync_events_untracked(
+        &mut self,
+        events: &[SyncEventRecord],
+    ) -> Result<usize, StorageError> {
         if events.is_empty() {
             return Ok(0);
         }
@@ -2738,17 +3044,16 @@ impl Storage {
                     applied += 1;
                 }
                 "entry" => {
-                    let entry: NewEntry = serde_json::from_str(&event.payload_json)
-                        .map_err(|err| StorageError::Serialization(err.to_string()))?;
                     if event.event_type == "deleted" {
-                        if let Some(entry_id) =
-                            entry.id.as_deref().or(Some(event.entity_id.as_str()))
-                        {
-                            self.delete_entry(entry_id)?;
-                            applied += 1;
+                        match self.delete_entry(&event.entity_id) {
+                            Ok(()) => applied += 1,
+                            Err(StorageError::NotFound) => {}
+                            Err(error) => return Err(error),
                         }
                         continue;
                     }
+                    let entry: NewEntry = serde_json::from_str(&event.payload_json)
+                        .map_err(|err| StorageError::Serialization(err.to_string()))?;
                     self.upsert_entries(&[entry])?;
                     applied += 1;
                 }
@@ -2774,6 +3079,7 @@ impl Storage {
                         payload.item_id.as_deref(),
                         payload.canonical_url.as_deref(),
                         payload.external_item_id.as_deref(),
+                        payload.feed_url.as_deref(),
                     )?;
                     if let Some(entry_id) = entry_id {
                         self.patch_item_state(
@@ -2786,6 +3092,8 @@ impl Storage {
                             },
                         )?;
                         applied += 1;
+                    } else {
+                        return Err(StorageError::NotFound);
                     }
                 }
                 "notification_settings" => {
@@ -2862,7 +3170,9 @@ impl Storage {
                     applied += 1;
                 }
                 other => {
-                    tracing::warn!(entity_type = %other, "Ignoring unknown sync event entity_type");
+                    return Err(StorageError::Serialization(format!(
+                        "unsupported sync entity type: {other}; upgrade before retrying"
+                    )));
                 }
             }
         }
@@ -2979,20 +3289,27 @@ impl Storage {
         event_type: &str,
         payload_json: &str,
     ) -> Result<(), StorageError> {
+        let tx =
+            if self.conn.is_autocommit() { Some(self.conn.unchecked_transaction()?) } else { None };
         let now = Utc::now().to_rfc3339();
+        let event_id = Uuid::now_v7().to_string();
         self.conn.execute(
             "INSERT INTO sync_events (
                 id, entity_type, entity_id, event_type, payload_json, created_at, processed_at
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL)",
-            params![
-                Uuid::now_v7().to_string(),
-                entity_type,
-                entity_id,
-                event_type,
-                payload_json,
-                now
-            ],
+            params![&event_id, entity_type, entity_id, event_type, payload_json, now],
         )?;
+        self.record_sync_clock(&SyncEventRecord {
+            id: event_id,
+            entity_type: entity_type.to_owned(),
+            entity_id: entity_id.to_owned(),
+            event_type: event_type.to_owned(),
+            payload_json: payload_json.to_owned(),
+            created_at: now,
+        })?;
+        if let Some(tx) = tx {
+            tx.commit()?;
+        }
         Ok(())
     }
 }

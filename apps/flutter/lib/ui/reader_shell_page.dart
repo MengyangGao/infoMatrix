@@ -40,6 +40,9 @@ class _ReaderShellPageState extends State<ReaderShellPage> {
   ItemModel? _selectedItem;
 
   bool _loading = false;
+  int _activeOperations = 0;
+  int _listGeneration = 0;
+  int _detailGeneration = 0;
   String _statusText = '初始化中...';
   int _compactTabIndex = 0;
   Timer? _searchDebounce;
@@ -70,7 +73,7 @@ class _ReaderShellPageState extends State<ReaderShellPage> {
   Future<void> _bootstrap() async {
     await _runBusy(() async {
       final health = await widget.backend.health();
-      _statusText = 'Core ${health.status} • v${health.version}';
+      _statusText = '资料已就绪 · 版本 ${health.version}';
       await _loadFeeds(resetSelection: true);
     });
   }
@@ -79,16 +82,15 @@ class _ReaderShellPageState extends State<ReaderShellPage> {
     bool resetSelection = false,
     String? preferredSelectionID,
   }) async {
-    final feedsTask = widget.backend.listFeeds();
-    final groupsTask = widget.backend.listGroups();
-    final countsTask = widget.backend.itemCounts();
-    final feeds = await feedsTask;
-    final groups = await groupsTask;
-    final counts = await countsTask;
-
-    _feeds = feeds;
-    _groups = groups;
-    _counts = counts;
+    final values = await Future.wait<dynamic>([
+      widget.backend.listFeeds(),
+      widget.backend.listGroups(),
+      widget.backend.itemCounts(),
+    ]);
+    if (!mounted) return;
+    _feeds = values[0] as List<FeedModel>;
+    _groups = values[1] as List<FeedGroupModel>;
+    _counts = values[2] as ItemScopeCounts;
     if (_feeds.isEmpty) {
       _selectedFeed = null;
       final requestedSelection = preferredSelectionID ?? _selectedSelectionID;
@@ -120,44 +122,46 @@ class _ReaderShellPageState extends State<ReaderShellPage> {
   }
 
   Future<void> _loadItems() async {
+    final generation = ++_listGeneration;
+    late List<ItemModel> nextItems;
     final query = _searchController.text.trim();
     final searchQuery = query.isEmpty ? null : query;
     final selectionID = _selectedSelectionID;
     final limit = _selectionLimit(selectionID);
 
     if (selectionID == _inboxSelectionID) {
-      _items = await widget.backend.listAllItems(
+      nextItems = await widget.backend.listAllItems(
         limit: limit,
         searchQuery: searchQuery,
         filter: 'all',
       );
     } else if (selectionID == _unreadSelectionID) {
-      _items = await widget.backend.listAllItems(
+      nextItems = await widget.backend.listAllItems(
         limit: limit,
         searchQuery: searchQuery,
         filter: 'unread',
       );
     } else if (selectionID == _starredSelectionID) {
-      _items = await widget.backend.listAllItems(
+      nextItems = await widget.backend.listAllItems(
         limit: limit,
         searchQuery: searchQuery,
         filter: 'starred',
       );
     } else if (selectionID == _laterSelectionID) {
-      _items = await widget.backend.listAllItems(
+      nextItems = await widget.backend.listAllItems(
         limit: limit,
         searchQuery: searchQuery,
         filter: 'later',
       );
     } else if (selectionID == _notesSelectionID) {
-      _items = await widget.backend.listAllItems(
+      nextItems = await widget.backend.listAllItems(
         limit: limit,
         searchQuery: searchQuery,
         filter: 'all',
         kind: 'note',
       );
     } else if (selectionID == _archiveSelectionID) {
-      _items = await widget.backend.listAllItems(
+      nextItems = await widget.backend.listAllItems(
         limit: limit,
         searchQuery: searchQuery,
         filter: 'archive',
@@ -178,26 +182,49 @@ class _ReaderShellPageState extends State<ReaderShellPage> {
         );
         collected.addAll(items);
       }
-      _items = _deduplicatedItems(collected);
+      nextItems = _deduplicatedItems(collected);
     } else if (_selectedFeed != null) {
-      _items = await widget.backend.listItems(
+      nextItems = await widget.backend.listItems(
         _selectedFeed!.id,
         limit: limit,
         searchQuery: searchQuery,
       );
     } else {
-      _items = const <ItemModel>[];
+      nextItems = const <ItemModel>[];
     }
 
+    if (!mounted ||
+        generation != _listGeneration ||
+        selectionID != _selectedSelectionID ||
+        query != _searchController.text.trim()) {
+      return;
+    }
+    _items = nextItems.take(limit).toList(growable: false);
     if (_items.isEmpty) {
       _selectedItem = null;
       return;
     }
-    final previousSelectedID = _selectedItem?.id;
-    _selectedItem = _items.firstWhere(
+    final previous = _selectedItem;
+    final previousSelectedID = previous?.id;
+    final summary = _items.firstWhere(
       (item) => item.id == previousSelectedID,
       orElse: () => _items.first,
     );
+    _selectedItem = previous != null && previous.id == summary.id
+        ? previous.copyWith(
+            isRead: summary.isRead,
+            isStarred: summary.isStarred,
+            isSavedForLater: summary.isSavedForLater,
+            isArchived: summary.isArchived)
+        : summary;
+    final selectedId = _selectedItem!.id;
+    final detail = await widget.backend.itemDetail(selectedId);
+    if (mounted &&
+        generation == _listGeneration &&
+        _selectedItem?.id == selectedId &&
+        detail.id == selectedId) {
+      _selectedItem = detail;
+    }
   }
 
   Future<void> _addFeedDirectly() async {
@@ -211,7 +238,7 @@ class _ReaderShellPageState extends State<ReaderShellPage> {
       final result = await widget.backend.subscribeInput(inputUrl);
       await _loadFeeds(preferredSelectionID: result.feedId);
       await _refreshCurrentSelection();
-      _statusText = '订阅已添加 (${result.subscriptionSource})';
+      _statusText = '订阅已添加';
     });
   }
 
@@ -234,8 +261,7 @@ class _ReaderShellPageState extends State<ReaderShellPage> {
         await _refreshCurrentSelection();
         final warningText =
             result.warnings.isEmpty ? '' : '，${result.warnings.first}';
-        _statusText =
-            '站点发现无结果$warningText，已改用智能订阅 (${direct.subscriptionSource})';
+        _statusText = '站点发现无结果$warningText，已改用智能订阅';
         return;
       }
 
@@ -302,8 +328,7 @@ class _ReaderShellPageState extends State<ReaderShellPage> {
       final feed = _selectedFeed;
       if (feed != null) {
         final result = await widget.backend.refreshFeed(feed.id);
-        _statusText =
-            '刷新完成: ${result.status}, HTTP ${result.fetchedHttpStatus}, 新增/更新 ${result.itemCount}, 通知 ${result.notificationCount}, 抑制 ${result.suppressedNotificationCount}';
+        _statusText = '已检查 ${result.itemCount} 条内容';
       } else if (_isGroupSelection(_selectedSelectionID)) {
         final groupID = _groupIDFromSelection(_selectedSelectionID);
         final groupedFeeds = _feeds
@@ -334,7 +359,7 @@ class _ReaderShellPageState extends State<ReaderShellPage> {
       } else {
         final result = await widget.backend.refreshDueFeeds();
         _statusText =
-            '已刷新 ${result.refreshedCount} 个到期订阅，共 ${result.totalItemCount} 条条目';
+            '已刷新 ${result.refreshedCount} 个订阅，共 ${result.totalItemCount} 条内容${result.failedCount > 0 ? '，${result.failedCount} 个失败，稍后重试' : ''}';
       }
       await _loadFeeds(preferredSelectionID: _selectedSelectionID);
     });
@@ -345,7 +370,7 @@ class _ReaderShellPageState extends State<ReaderShellPage> {
       final result = await widget.backend.refreshDueFeeds();
       await _loadFeeds(preferredSelectionID: _selectedSelectionID);
       _statusText =
-          '已刷新 ${result.refreshedCount} 个到期订阅，共 ${result.totalItemCount} 条条目';
+          '已刷新 ${result.refreshedCount} 个订阅，共 ${result.totalItemCount} 条内容${result.failedCount > 0 ? '，${result.failedCount} 个失败，稍后重试' : ''}';
     });
   }
 
@@ -611,6 +636,7 @@ class _ReaderShellPageState extends State<ReaderShellPage> {
   }
 
   Future<void> _selectFeed(FeedModel feed) async {
+    _detailGeneration++;
     await _runBusy(() async {
       _selectedFeed = feed;
       _selectedSelectionID = feed.id;
@@ -620,6 +646,7 @@ class _ReaderShellPageState extends State<ReaderShellPage> {
   }
 
   Future<void> _selectGroup(FeedGroupModel group) async {
+    _detailGeneration++;
     await _runBusy(() async {
       _selectedFeed = null;
       _selectedSelectionID = _groupSelectionID(group.id);
@@ -629,6 +656,7 @@ class _ReaderShellPageState extends State<ReaderShellPage> {
   }
 
   Future<void> _selectSpecialScope(String selectionID) async {
+    _detailGeneration++;
     await _runBusy(() async {
       _selectedFeed = null;
       _selectedSelectionID = selectionID;
@@ -638,17 +666,24 @@ class _ReaderShellPageState extends State<ReaderShellPage> {
   }
 
   Future<void> _selectItem(ItemModel item) async {
+    final generation = ++_detailGeneration;
+    final selection = _selectedSelectionID;
     await _runBusy(() async {
       _compactTabIndex = 2;
       final currentItem = _items.firstWhere(
         (value) => value.id == item.id,
         orElse: () => item,
       );
+      _selectedItem = currentItem;
       if (!currentItem.isRead) {
         final updated = await widget.backend.patchItemState(
           currentItem,
           isRead: true,
         );
+        if (generation != _detailGeneration ||
+            selection != _selectedSelectionID) {
+          return;
+        }
         _items = _items
             .map((value) => value.id == updated.id ? updated : value)
             .toList(growable: false);
@@ -665,6 +700,10 @@ class _ReaderShellPageState extends State<ReaderShellPage> {
         } catch (error) {
           _statusText = '抓取全文失败: $error';
         }
+      }
+      if (generation != _detailGeneration ||
+          selection != _selectedSelectionID) {
+        return;
       }
       _selectedItem = hydratedDetail;
       _items = _items
@@ -944,6 +983,47 @@ class _ReaderShellPageState extends State<ReaderShellPage> {
     });
   }
 
+  Future<void> _editNote(ItemModel item) async {
+    final draft = await showDialog<_NoteDraft>(
+        context: context,
+        builder: (_) => _EntryComposerSheet(
+            kind: _EntryComposerKind.note,
+            initialTitle: item.title,
+            initialBody: item.contentText ?? '',
+            isEditing: true));
+    if (draft == null) return;
+    await _runBusy(() async {
+      final updated =
+          await widget.backend.updateNote(item.id, draft.title, draft.body);
+      if (_selectedItem?.id == item.id) _selectedItem = updated;
+      await _loadFeeds(preferredSelectionID: _selectedSelectionID);
+      _statusText = '随想已保存';
+    });
+  }
+
+  Future<void> _deleteEntry(ItemModel item) async {
+    final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+                title: const Text('删除这条内容？'),
+                content: Text('这会删除本地保存的《${item.title}》。'),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(context, false),
+                      child: const Text('取消')),
+                  FilledButton(
+                      onPressed: () => Navigator.pop(context, true),
+                      child: const Text('删除'))
+                ]));
+    if (confirmed != true) return;
+    await _runBusy(() async {
+      await widget.backend.deleteEntry(item.id);
+      if (_selectedItem?.id == item.id) _selectedItem = null;
+      await _loadFeeds(preferredSelectionID: _selectedSelectionID);
+      _statusText = '内容已删除';
+    });
+  }
+
   Future<void> _openGlobalNotificationSettings() async {
     GlobalNotificationSettings? settings;
     await _runBusy(() async {
@@ -1160,13 +1240,11 @@ class _ReaderShellPageState extends State<ReaderShellPage> {
   }
 
   Future<void> _runBusy(Future<void> Function() action) async {
-    if (!mounted) {
-      return;
-    }
+    if (!mounted) return;
+    _activeOperations++;
     setState(() {
       _loading = true;
     });
-
     try {
       await action();
     } on ReaderBackendException catch (error) {
@@ -1175,14 +1253,14 @@ class _ReaderShellPageState extends State<ReaderShellPage> {
     } catch (error) {
       _statusText = '失败: $error';
       _showSnack(error.toString());
+    } finally {
+      _activeOperations--;
+      if (mounted) {
+        setState(() {
+          _loading = _activeOperations > 0;
+        });
+      }
     }
-
-    if (!mounted) {
-      return;
-    }
-    setState(() {
-      _loading = false;
-    });
   }
 
   void _showSnack(String message) {
@@ -1382,19 +1460,6 @@ class _ReaderShellPageState extends State<ReaderShellPage> {
   Widget _buildCompactLayout() {
     return Column(
       children: <Widget>[
-        SegmentedButton<int>(
-          segments: const <ButtonSegment<int>>[
-            ButtonSegment<int>(value: 0, label: Text('收件箱')),
-            ButtonSegment<int>(value: 1, label: Text('条目')),
-            ButtonSegment<int>(value: 2, label: Text('详情')),
-          ],
-          selected: <int>{_compactTabIndex},
-          onSelectionChanged: (selection) {
-            setState(() {
-              _compactTabIndex = selection.first;
-            });
-          },
-        ),
         Expanded(
           child: IndexedStack(
             index: _compactTabIndex,
@@ -1789,16 +1854,21 @@ class _ReaderShellPageState extends State<ReaderShellPage> {
             spacing: 8,
             runSpacing: 8,
             children: <Widget>[
-              _Badge(label: item.kind.toUpperCase()),
-              _Badge(label: item.sourceKind.toUpperCase()),
-              if (item.isRead) const _Badge(label: 'READ'),
-              if (item.isStarred) const _Badge(label: 'STARRED'),
-              if (item.isSavedForLater) const _Badge(label: 'LATER'),
-              if (item.isArchived) const _Badge(label: 'ARCHIVE'),
+              _Badge(
+                  label: switch (item.kind) {
+                'note' => '随想',
+                'bookmark' => '网页',
+                'quote' => '摘录',
+                _ => '文章'
+              }),
+              if (item.isRead) const _Badge(label: '已读'),
+              if (item.isStarred) const _Badge(label: '星标'),
+              if (item.isSavedForLater) const _Badge(label: '稍后读'),
+              if (item.isArchived) const _Badge(label: '归档'),
             ],
           ),
           const SizedBox(height: 8),
-          Text(item.publishedAt ?? '未提供发布时间'),
+          Text(formatPublishedDate(item.publishedAt)),
           if (item.canonicalUrl != null || item.sourceURL != null) ...<Widget>[
             const SizedBox(height: 3),
             SelectableText(item.canonicalUrl ?? item.sourceURL ?? ''),
@@ -1850,14 +1920,27 @@ class _ReaderShellPageState extends State<ReaderShellPage> {
                 selected: item.isArchived,
                 onSelected: _loading ? null : (_) => _toggleItemArchive(item),
               ),
-              FilterChip(
-                label: const Text('抓取全文'),
-                selected: false,
-                onSelected:
-                    _loading ? null : (_) => _fetchFullTextForSelectedItem(),
-              ),
+              if (item.canonicalUrl != null)
+                FilterChip(
+                  label: const Text('抓取全文'),
+                  selected: false,
+                  onSelected:
+                      _loading ? null : (_) => _fetchFullTextForSelectedItem(),
+                ),
             ],
           ),
+          Wrap(spacing: 8, children: [
+            if (item.kind == 'note')
+              TextButton.icon(
+                  onPressed: _loading ? null : () => _editNote(item),
+                  icon: const Icon(Icons.edit_outlined),
+                  label: const Text('编辑')),
+            if (item.sourceKind != 'feed')
+              TextButton.icon(
+                  onPressed: _loading ? null : () => _deleteEntry(item),
+                  icon: const Icon(Icons.delete_outline),
+                  label: const Text('删除')),
+          ]),
           const SizedBox(height: 12),
           _EntryBody(detail: item),
         ],
@@ -2135,17 +2218,22 @@ class _ItemCard extends StatelessWidget {
                       spacing: 6,
                       runSpacing: 6,
                       children: <Widget>[
-                        _Badge(label: item.kind.toUpperCase()),
-                        _Badge(label: item.sourceKind.toUpperCase()),
+                        _Badge(
+                            label: switch (item.kind) {
+                          'note' => '随想',
+                          'bookmark' => '网页',
+                          'quote' => '摘录',
+                          _ => '文章'
+                        }),
                         if ((Uri.tryParse(item.canonicalUrl ?? '')?.host ?? '')
                             .isNotEmpty)
                           _Badge(
                               label:
                                   Uri.tryParse(item.canonicalUrl ?? '')!.host),
-                        if (item.isRead) const _Badge(label: 'READ'),
-                        if (item.isStarred) const _Badge(label: 'STARRED'),
-                        if (item.isSavedForLater) const _Badge(label: 'LATER'),
-                        if (item.isArchived) const _Badge(label: 'ARCHIVE'),
+                        if (item.isRead) const _Badge(label: '已读'),
+                        if (item.isStarred) const _Badge(label: '星标'),
+                        if (item.isSavedForLater) const _Badge(label: '稍后读'),
+                        if (item.isArchived) const _Badge(label: '归档'),
                       ],
                     ),
                   ],
@@ -2156,7 +2244,7 @@ class _ItemCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: <Widget>[
                   Text(
-                    item.publishedAt ?? '未提供发布时间',
+                    formatPublishedDate(item.publishedAt),
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                   const SizedBox(height: 10),
@@ -3234,30 +3322,15 @@ class _ScopeTile extends StatelessWidget {
 
 class _EntryBody extends StatelessWidget {
   const _EntryBody({required this.detail});
-
   final ItemModel detail;
-
   @override
   Widget build(BuildContext context) {
-    final body = detail.contentText?.trim();
-    final html = detail.contentHTML?.trim();
-    final summary = detail.summary?.trim();
-    final preview = detail.summaryPreview?.trim();
-
-    final content = (body != null && body.isNotEmpty)
-        ? body
-        : (html != null && html.isNotEmpty)
-            ? html.replaceAll(RegExp(r'<[^>]+>'), ' ')
-            : (summary != null && summary.isNotEmpty)
-                ? summary
-                : (preview != null && preview.isNotEmpty)
-                    ? preview
-                    : '该条目暂无正文内容';
-
-    return SelectableText(
-      content.split(RegExp(r'\s+')).where((part) => part.isNotEmpty).join(' '),
-      style: Theme.of(context).textTheme.bodyLarge?.copyWith(height: 1.5),
-    );
+    final content = [detail.contentText, detail.summary, detail.summaryPreview]
+        .whereType<String>()
+        .firstWhere((value) => value.trim().isNotEmpty,
+            orElse: () => '该条目暂无正文内容');
+    return SelectableText(content,
+        style: Theme.of(context).textTheme.bodyLarge?.copyWith(height: 1.65));
   }
 }
 
@@ -3286,9 +3359,16 @@ class _NoteDraft {
 }
 
 class _EntryComposerSheet extends StatefulWidget {
-  const _EntryComposerSheet({required this.kind});
+  const _EntryComposerSheet(
+      {required this.kind,
+      this.initialTitle = '',
+      this.initialBody = '',
+      this.isEditing = false});
 
   final _EntryComposerKind kind;
+  final String initialTitle;
+  final String initialBody;
+  final bool isEditing;
 
   @override
   State<_EntryComposerSheet> createState() => _EntryComposerSheetState();
@@ -3298,6 +3378,13 @@ class _EntryComposerSheetState extends State<_EntryComposerSheet> {
   final TextEditingController _urlController = TextEditingController();
   final TextEditingController _titleController = TextEditingController();
   final TextEditingController _noteController = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _titleController.text = widget.initialTitle;
+    _noteController.text = widget.initialBody;
+  }
 
   @override
   void dispose() {
@@ -3313,14 +3400,19 @@ class _EntryComposerSheetState extends State<_EntryComposerSheet> {
     return Dialog(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 640),
-        child: Padding(
+        child: SingleChildScrollView(
+            child: Padding(
           padding: const EdgeInsets.all(20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               Text(
-                bookmark ? '保存网页' : '新建随想',
+                bookmark
+                    ? '保存网页'
+                    : widget.isEditing
+                        ? '编辑随想'
+                        : '新建随想',
                 style: Theme.of(context).textTheme.titleLarge,
               ),
               const SizedBox(height: 16),
@@ -3385,7 +3477,7 @@ class _EntryComposerSheetState extends State<_EntryComposerSheet> {
               ),
             ],
           ),
-        ),
+        )),
       ),
     );
   }

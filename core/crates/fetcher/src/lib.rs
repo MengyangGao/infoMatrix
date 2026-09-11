@@ -11,6 +11,53 @@ use reqwest::redirect::Policy;
 use thiserror::Error;
 use url::Url;
 
+/// Maximum decompressed feed or HTML document body (8 MiB).
+pub const MAX_DOCUMENT_BYTES: usize = 8 * 1024 * 1024;
+
+/// Bound decompressed bytes before allocation grows beyond the configured limit.
+pub async fn read_body_limited(
+    mut response: reqwest::Response,
+    limit: usize,
+) -> Result<Vec<u8>, FetchError> {
+    if response.content_length().is_some_and(|length| length > limit as u64) {
+        return Err(FetchError::Network(format!("response exceeds the {limit}-byte limit")));
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) =
+        response.chunk().await.map_err(|error| FetchError::Network(error.to_string()))?
+    {
+        if chunk.len() > limit.saturating_sub(body.len()) {
+            return Err(FetchError::Network(format!("response exceeds the {limit}-byte limit")));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
+/// Decode a bounded HTML response, respecting its declared HTTP charset.
+pub async fn read_text_limited(
+    response: reqwest::Response,
+    limit: usize,
+) -> Result<String, FetchError> {
+    let encoding = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| {
+            value.split(';').skip(1).find_map(|part| {
+                let (name, value) = part.trim().split_once('=')?;
+                if name.eq_ignore_ascii_case("charset") {
+                    encoding_rs::Encoding::for_label(value.trim().trim_matches('"').as_bytes())
+                } else {
+                    None
+                }
+            })
+        })
+        .unwrap_or(encoding_rs::UTF_8);
+    let body = read_body_limited(response, limit).await?;
+    Ok(encoding.decode(&body).0.into_owned())
+}
+
 /// Request metadata for feed fetching.
 #[derive(Debug, Clone)]
 pub struct FetchRequest {
@@ -68,7 +115,6 @@ impl ReqwestFeedClient {
         let client = reqwest::Client::builder()
             .user_agent(user_agent)
             .timeout(Duration::from_secs(timeout_secs))
-            .no_proxy()
             .redirect(Policy::limited(8))
             .build()
             .map_err(|err| FetchError::Network(err.to_string()))?;
@@ -89,7 +135,6 @@ impl FeedHttpClient for ReqwestFeedClient {
 
         let start = std::time::Instant::now();
         let response = req.send().await.map_err(|err| FetchError::Network(err.to_string()))?;
-        let duration_ms = start.elapsed().as_millis();
 
         let status = response.status().as_u16();
         let final_url = response.url().clone();
@@ -108,8 +153,8 @@ impl FeedHttpClient for ReqwestFeedClient {
             .get(LAST_MODIFIED)
             .and_then(|value| value.to_str().ok())
             .map(ToOwned::to_owned);
-        let body =
-            response.bytes().await.map_err(|err| FetchError::Network(err.to_string()))?.to_vec();
+        let body = read_body_limited(response, MAX_DOCUMENT_BYTES).await?;
+        let duration_ms = start.elapsed().as_millis();
 
         Ok(FetchResponse {
             final_url,

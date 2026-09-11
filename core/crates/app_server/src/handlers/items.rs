@@ -246,7 +246,9 @@ pub(crate) async fn fetch_item_fulltext(
         )));
     }
 
-    let html = response.text().await.map_err(|err| ApiError::Internal(err.to_string()))?;
+    let html = fetcher::read_text_limited(response, fetcher::MAX_DOCUMENT_BYTES)
+        .await
+        .map_err(|err| ApiError::Internal(err.to_string()))?;
     let extracted = extract_full_content(&html)
         .or_else(|| {
             detail.content_text.as_deref().and_then(|source_text| {
@@ -323,4 +325,29 @@ pub(crate) fn item_to_view(item: storage::ItemSummaryRow) -> ItemView {
         is_saved_for_later: item.is_saved_for_later,
         is_archived: item.is_archived,
     }
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct UpdateNoteRequest {
+    title: String,
+    content_text: String,
+}
+pub(crate) async fn update_note(
+    State(context): State<AppContext>,
+    AxumPath(item_id): AxumPath<String>,
+    Json(payload): Json<UpdateNoteRequest>,
+) -> Result<Json<ItemDetailView>, ApiError> {
+    open_storage(&context)?.update_note(&item_id, &payload.title, &payload.content_text)?;
+    get_item_detail(State(context), AxumPath(item_id)).await
+}
+pub(crate) async fn delete_entry(
+    State(context): State<AppContext>,
+    AxumPath(item_id): AxumPath<String>,
+) -> Result<axum::http::StatusCode, ApiError> {
+    let storage = open_storage(&context)?;
+    if storage.get_item_detail(&item_id)?.source_kind == EntrySourceKind::Feed {
+        return Err(ApiError::BadRequest("Use Archive to hide a feed article".into()));
+    }
+    storage.delete_entry(&item_id)?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
 }

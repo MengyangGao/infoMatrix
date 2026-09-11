@@ -44,11 +44,12 @@ struct InfoMatrixMacAppMain: App {
     var body: some Scene {
         WindowGroup {
             ReaderShellView(state: state)
-                .task {
-                    notificationCoordinator.start()
-                    await notificationCoordinator.syncPendingNotifications()
+                .task { notificationCoordinator.start() }
+                .onReceive(notificationCoordinator.$lastErrorMessage) { message in
+                    if let message { state.errorMessage = "通知发送失败：\(message)" }
                 }
         }
+        .defaultSize(width: 1280, height: 800)
         .commands {
             CommandMenu("Reader") {
                 Button("刷新") {

@@ -23,7 +23,7 @@ pub(crate) async fn discover_and_cache_site_icon(
     }
 
     let final_url = response.url().clone();
-    let html = response.text().await.ok()?;
+    let html = fetcher::read_text_limited(response, fetcher::MAX_DOCUMENT_BYTES).await.ok()?;
     let candidates = extract_icon_candidates(&final_url, &html, None);
     let cache_dir = icon_cache_dir(&context.db_path);
     let _ = std::fs::create_dir_all(&cache_dir);
@@ -39,7 +39,7 @@ pub(crate) async fn discover_and_cache_site_icon(
             .get(reqwest::header::CONTENT_TYPE)
             .and_then(|value| value.to_str().ok())
             .map(ToOwned::to_owned);
-        let bytes = response.bytes().await.ok()?.to_vec();
+        let bytes = fetcher::read_body_limited(response, 512 * 1024).await.ok()?.to_vec();
         if bytes.len() > 512 * 1024 {
             continue;
         }
@@ -82,7 +82,7 @@ pub(crate) async fn discover_and_cache_site_icon(
         .get(reqwest::header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
         .map(ToOwned::to_owned);
-    let bytes = response.bytes().await.ok()?.to_vec();
+    let bytes = fetcher::read_body_limited(response, 512 * 1024).await.ok()?.to_vec();
     if bytes.len() > 512 * 1024 {
         return None;
     }

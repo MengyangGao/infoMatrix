@@ -1,68 +1,21 @@
-# Sync Foundation
+# Sync semantics and limits
 
-Sync is a cross-platform architecture boundary, but the first shipped remote backend is Apple-only CloudKit sync. Android, Linux, and Windows remain local-only for now.
+InfoMatrix works without sync. SQLite maintains the local library and a mutation journal; Apple CloudKit is an optional adapter. Windows, Linux and Android remain local-only.
 
-## Principles
+## Local journal
 
-- local writes are represented as events
-- syncable state carries monotonic `updated_at`
-- delete/clear style actions should preserve semantic intent via tombstones/events
-- Apple devices can exchange those events through CloudKit, while the local SQLite journal remains the source of truth
+Entry creation/edit/delete, item states, subscriptions, groups, membership and supported settings write events with stable IDs and timestamps. A mutation and its local event are committed together. Pending events have no `processed_at`; consumers acknowledge only after successful upload.
 
-## Components
+Incoming events are ordered by timestamp and event ID. `sync_receipts` makes duplicate deliveries harmless. `sync_entity_versions` records the latest accepted event for each entity/domain, providing deterministic last-write-wins behavior. Each event's mutation, receipt and version update are transactional. Unknown or unresolved events fail for retry rather than being acknowledged and lost. Repeated deletions are safe. Item state resolution includes the feed URL so identical GUIDs from different feeds stay separate.
 
-- `sync_events` table: append-only event ledger
-- `sync` crate:
-  - event model
-  - adapter trait
-  - local-only no-op adapter and future conflict-resolution hooks
-- Apple shell:
-  - CloudKit sync coordinator
-  - account state, enablement, and retry status
-  - local queue upload / remote event pull orchestration
-  - per-device origin IDs so a device does not replay the events it just uploaded
+This is coarse last-write-wins, not collaborative editing or a CRDT. Concurrent note edits can replace each other. Local device clock skew can affect conflict outcomes. The journal/receipt tables currently have no compaction; dependency failures can require retry after related events arrive.
 
-## Local Event Queue Semantics
+## Apple adapter
 
-- Item state writes (`read`, `starred`, `saved_for_later`, `archived`) append an `item_state` `updated` event when state actually changes.
-- Event payload stores:
-  - `item_id`
-  - stable identity hints (`canonical_url`, `external_item_id`)
-  - the current boolean item state
-  - mutation timestamp
-- Events stay pending while `processed_at IS NULL`.
-- Acknowledge is explicit: queue consumers set `processed_at` when an event is safely handled.
+CloudKit uses `InfoMatrixSyncEvent` records in the configured private database. Uploads use stable record IDs, bounded batches, and inspect each save result before acknowledging. Download pages the remote event set and lets SQLite deduplicate it, avoiding a client-time cursor that could lose delayed offline updates. Full scans grow with history and need a server-change-token/compaction design for large accounts.
 
-## Current Inspection APIs (`app_server`)
+The Swift bridge encodes events with `JSONEncoder` before passing JSON through C; native integration tests replay events between two isolated databases. Matching iCloud containers and provisioning must be configured in the owner's Apple account. Simulator and ad-hoc builds do not establish live CloudKit validation. This revision does not claim tested multi-device cloud synchronization.
 
-- `GET /api/v1/sync/events?limit=N`
-  - lists pending events ordered by `created_at ASC`
-  - default `limit=100`, clamped to `[1, 500]`
-- `POST /api/v1/sync/events/ack`
-  - request body: `{ "event_ids": ["..."] }`
-  - response: `{ "acknowledged": <count> }`
+## Inspection
 
-## Apple CloudKit Semantics
-
-- CloudKit is opt-in from the Apple shell.
-- Uploaded records use the `InfoMatrixSyncEvent` record type.
-- Each record includes `origin_device_id`, stored locally in `UserDefaults`, so fetches can ignore records produced by the same app installation.
-- Remote event fetches page through the full CloudKit result set and sort events by `created_at`, then event id, before replaying them into SQLite.
-- The generated Xcode app targets include CloudKit entitlements for Release signing. Debug builds stay locally buildable without a provisioning profile. Release builds still require matching iCloud containers in the Apple Developer account.
-
-## Related Local APIs
-
-- `GET /api/v1/feeds/due?limit=N`
-  - lists feeds whose `next_scheduled_fetch_at` is due or unset
-  - feeds are ordered by schedule time, then creation time
-- `POST /api/v1/refresh/due?limit=N`
-  - refreshes due feeds in order and reports per-feed results
-  - intended as the background-refresh entry point for future schedulers
-
-## Planned Adapters
-
-- local-only noop adapter
-- self-hosted API adapter
-- WebDAV-like document adapter
-- third-party RSS sync service adapter
-- Apple CloudKit adapter for the SwiftUI shell
+The optional HTTP API exposes pending events, acknowledgement and replay. The C ABI exposes equivalent JSON operations. The transport must retain failed events and retry; a successful local replay test does not prove cloud permissions, account behavior or mobile background delivery.

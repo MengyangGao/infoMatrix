@@ -31,7 +31,6 @@ if [[ "${1:-}" == "--all" || "$#" -eq 0 ]]; then
   copy_one "aarch64-linux-android" "arm64-v8a"
   copy_one "armv7-linux-androideabi" "armeabi-v7a"
   copy_one "x86_64-linux-android" "x86_64"
-  copy_one "i686-linux-android" "x86"
   exit 0
 fi
 

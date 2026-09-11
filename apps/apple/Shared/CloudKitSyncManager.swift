@@ -44,7 +44,7 @@ public protocol CloudKitSyncTransport: Sendable {
 }
 
 @MainActor
-public final class CloudKitSyncCoordinator: ObservableObject, @unchecked Sendable {
+public final class CloudKitSyncCoordinator: ObservableObject {
     @Published public private(set) var status: CloudKitSyncStatus
 
     private let service: ReaderService
@@ -110,6 +110,7 @@ public final class CloudKitSyncCoordinator: ObservableObject, @unchecked Sendabl
     }
 
     public func syncNow() async {
+        guard !status.isSyncing else { return }
         guard status.enabled else {
             status.lastErrorMessage = "CloudKit sync is disabled"
             status.pendingLocalEventCount = await pendingSyncEventCount()
@@ -212,9 +213,12 @@ private func hasCloudKitEntitlements() -> Bool {
 }
 #else
 private func hasCloudKitEntitlements() -> Bool {
-    // iOS builds always include CloudKit entitlements when built with
-    // a provisioning profile; simulator builds also work correctly.
-    return true
+    #if targetEnvironment(simulator)
+    return false
+    #else
+    let value = Bundle.main.object(forInfoDictionaryKey: "InfoMatrixCloudKitEnabled")
+    return (value as? Bool) == true || (value as? String)?.lowercased() == "yes"
+    #endif
 }
 #endif
 
@@ -226,7 +230,7 @@ public final class LiveCloudKitSyncTransport: CloudKitSyncTransport, @unchecked 
 
     public init() {
         if hasCloudKitEntitlements() {
-            self.container = CKContainer.default()
+            self.container = CKContainer(identifier: "iCloud.com.infomatrix.reader")
         } else {
             self.container = nil
         }
@@ -251,7 +255,8 @@ public final class LiveCloudKitSyncTransport: CloudKitSyncTransport, @unchecked 
     }
 
     public func upload(events: [SyncEvent], originDeviceID: String) async throws {
-        guard !events.isEmpty, let container else { return }
+        guard !events.isEmpty else { return }
+        guard let container else { throw CKError(.notAuthenticated) }
         let records = events.map { event -> CKRecord in
             let record = CKRecord(recordType: recordType, recordID: CKRecord.ID(recordName: event.id))
             record["entity_type"] = event.entityType as CKRecordValue
@@ -259,24 +264,33 @@ public final class LiveCloudKitSyncTransport: CloudKitSyncTransport, @unchecked 
             record["event_type"] = event.eventType as CKRecordValue
             record["payload_json"] = event.payloadJson as CKRecordValue
             record[createdAtKey] = Self.decodeDate(event.createdAt) as CKRecordValue?
+            record["created_at_iso8601"] = event.createdAt as CKRecordValue
             record[originDeviceIDKey] = originDeviceID as CKRecordValue
             return record
         }
-        _ = try await container.privateCloudDatabase.modifyRecords(saving: records, deleting: [])
+        // Stay within CloudKit's per-operation bounds. Re-uploading an immutable event
+        // must be safe after a partial failure, and every per-record result is checked.
+        for start in stride(from: 0, to: records.count, by: 100) {
+            let batch = Array(records[start..<min(start + 100, records.count)])
+            let result = try await container.privateCloudDatabase.modifyRecords(
+                saving: batch, deleting: [], savePolicy: .allKeys, atomically: false
+            )
+            for record in batch {
+                guard let saved = result.saveResults[record.recordID] else { throw CKError(.partialFailure) }
+                _ = try saved.get()
+            }
+        }
     }
 
     public func fetchRemoteEvents(
         after date: Date?,
         excludingOriginDeviceID originDeviceID: String
     ) async throws -> [SyncEvent] {
-        guard let container else { return [] }
-        let predicate: NSPredicate
-        if let date {
-            predicate = NSPredicate(format: "%K > %@", createdAtKey, date as NSDate)
-        } else {
-            predicate = NSPredicate(value: true)
-        }
-        let query = CKQuery(recordType: recordType, predicate: predicate)
+        guard let container else { throw CKError(.notAuthenticated) }
+        // A client creation timestamp cannot be a server cursor: an offline device
+        // may upload an older event later. Replay the journal with SQLite receipts
+        // until a CKRecordZone change-token adapter replaces this bounded-page scan.
+        let query = CKQuery(recordType: recordType, predicate: NSPredicate(value: true))
         var matchResults: [(CKRecord.ID, Result<CKRecord, any Error>)] = []
         let initial = try await container.privateCloudDatabase.records(matching: query)
         matchResults.append(contentsOf: initial.matchResults)
@@ -287,8 +301,8 @@ public final class LiveCloudKitSyncTransport: CloudKitSyncTransport, @unchecked 
             cursor = page.queryCursor
         }
 
-        return matchResults.compactMap { recordID, result in
-            guard case .success(let record) = result else { return nil }
+        return try matchResults.compactMap { recordID, result in
+            let record = try result.get()
             if let recordOriginDeviceID = record[originDeviceIDKey] as? String,
                recordOriginDeviceID == originDeviceID {
                 return nil
@@ -300,7 +314,7 @@ public final class LiveCloudKitSyncTransport: CloudKitSyncTransport, @unchecked 
                 let payloadJson = record["payload_json"] as? String,
                 let createdAt = record[createdAtKey] as? Date
             else {
-                return nil
+                throw CKError(.invalidArguments)
             }
             return SyncEvent(
                 id: recordID.recordName,
@@ -308,7 +322,7 @@ public final class LiveCloudKitSyncTransport: CloudKitSyncTransport, @unchecked 
                 entityId: entityId,
                 eventType: eventType,
                 payloadJson: payloadJson,
-                createdAt: Self.encodeDate(createdAt)
+                createdAt: (record["created_at_iso8601"] as? String) ?? Self.encodeDate(createdAt)
             )
         }
         .sorted { lhs, rhs in

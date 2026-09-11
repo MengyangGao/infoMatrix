@@ -11,6 +11,8 @@ on_error() {
 trap 'on_error "$?" "${BASH_LINENO[0]}" "$BASH_COMMAND"' ERR
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=tooling/scripts/release_common.sh
+source "$ROOT_DIR/tooling/scripts/release_common.sh"
 FLUTTER_DIR="${ROOT_DIR}/apps/flutter"
 DIST_DIR="${ROOT_DIR}/dist"
 RELEASE_DIR="${DIST_DIR}/releases/android"
@@ -47,13 +49,13 @@ echo "[1/4] Staging Android Rust libraries..."
 echo "[2/4] Building Android APK..."
 (
   cd "${FLUTTER_DIR}"
-  flutter build apk --release
+  flutter build apk --release --build-name "$INFOMATRIX_VERSION" --build-number "$INFOMATRIX_BUILD_NUMBER"
 )
 
 echo "[3/4] Building Android App Bundle..."
 (
   cd "${FLUTTER_DIR}"
-  flutter build appbundle --release
+  flutter build appbundle --release --build-name "$INFOMATRIX_VERSION" --build-number "$INFOMATRIX_BUILD_NUMBER"
 )
 
 if [[ ! -f "${APK_SOURCE}" ]]; then
@@ -66,11 +68,21 @@ if [[ ! -f "${AAB_SOURCE}" ]]; then
   exit 1
 fi
 
-APK_DEST="${RELEASE_DIR}/InfoMatrix-android.apk"
-AAB_DEST="${RELEASE_DIR}/InfoMatrix-android.aab"
+suffix=""
+signing=signed
+if [[ ! -f "$ANDROID_KEY_PROPERTIES" ]]; then suffix="-preview"; signing=development; fi
+APK_DEST="${RELEASE_DIR}/InfoMatrix-android${suffix}.apk"
+AAB_DEST="${RELEASE_DIR}/InfoMatrix-android${suffix}.aab"
 cp "${APK_SOURCE}" "${APK_DEST}"
 cp "${AAB_SOURCE}" "${AAB_DEST}"
+
+sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+build_tools="$sdk_root/build-tools/36.0.0"
+"$build_tools/apksigner" verify --verbose "$APK_DEST"
+"$build_tools/zipalign" -c -P 16 4 "$APK_DEST"
 
 echo "[4/4] Android release artifacts ready."
 echo "Done: ${APK_DEST}"
 echo "Done: ${AAB_DEST}"
+
+python3 "$ROOT_DIR/tooling/scripts/release_manifest.py" android "$RELEASE_DIR" --signing "$signing"

@@ -36,7 +36,7 @@ struct HealthOutput {
 /// Return core metadata and API version.
 #[unsafe(no_mangle)]
 pub extern "C" fn infomatrix_core_meta_json() -> *mut c_char {
-    respond_ok(MetaOutput { api_version: 2, app_version: env!("CARGO_PKG_VERSION") })
+    respond_ok(MetaOutput { api_version: 3, app_version: env!("CARGO_PKG_VERSION") })
 }
 
 /// Return core health status.
@@ -53,7 +53,10 @@ pub extern "C" fn infomatrix_core_default_db_path_json() -> *mut c_char {
         db_path: String,
     }
 
-    respond_ok(Output { db_path: shared_api::db::default_db_path() })
+    match shared_api::db::default_db_path() {
+        Ok(db_path) => respond_ok(Output { db_path }),
+        Err(error) => crate::envelope::respond_error(error.to_string()),
+    }
 }
 
 /// List all subscribed feeds.
@@ -277,15 +280,25 @@ pub unsafe extern "C" fn infomatrix_core_refresh_due_json(input: *const c_char) 
 
         let mut refreshed_count = 0usize;
         let mut total_item_count = 0usize;
+        let mut errors = Vec::new();
 
         for feed in due_feeds {
-            let result =
-                crate::refresh::refresh_feed_with_runtime(runtime, &mut storage, &feed.id)?;
-            refreshed_count = refreshed_count.saturating_add(1);
-            total_item_count = total_item_count.saturating_add(result.item_count);
+            match crate::refresh::refresh_feed_with_runtime(runtime, &mut storage, &feed.id) {
+                Ok(result) => {
+                    refreshed_count += 1;
+                    total_item_count += result.item_count;
+                }
+                Err(message) => errors
+                    .push(shared_api::refresh::FeedRefreshFailure { feed_id: feed.id, message }),
+            }
         }
 
-        Ok(crate::refresh::RefreshDueOutput { refreshed_count, total_item_count })
+        Ok(crate::refresh::RefreshDueOutput {
+            refreshed_count,
+            total_item_count,
+            failed_count: errors.len(),
+            errors,
+        })
     }) {
         Ok(ptr) => ptr,
         Err(ptr) => ptr,
@@ -698,4 +711,23 @@ pub unsafe extern "C" fn infomatrix_core_apply_sync_events_json(
 
 fn respond_ok<T: Serialize>(data: T) -> *mut c_char {
     crate::envelope::respond_ok(data)
+}
+
+/// Update a note's editable text fields.
+/// # Safety
+/// `input` must point to a valid caller-owned null-terminated UTF-8 string for this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn infomatrix_core_update_note_json(input: *const c_char) -> *mut c_char {
+    match with_input::<crate::entries::UpdateNoteInput, _>(input, crate::entries::update_note) {
+        Ok(ptr) | Err(ptr) => ptr,
+    }
+}
+/// Delete a saved page, quote or note.
+/// # Safety
+/// `input` must point to a valid caller-owned null-terminated UTF-8 string for this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn infomatrix_core_delete_entry_json(input: *const c_char) -> *mut c_char {
+    match with_input::<FullTextInput, _>(input, crate::entries::delete_entry) {
+        Ok(ptr) | Err(ptr) => ptr,
+    }
 }

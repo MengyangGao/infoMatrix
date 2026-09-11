@@ -1,6 +1,6 @@
 {
   "name": "@mengyanggao/infomatrix",
-  "version": "0.1.5",
+  "version": "0.2.0",
   "description": "InfoMatrix CLI installer and launcher",
   "bin": {
     "infomatrix": "bin/infomatrix.js"
@@ -12,7 +12,7 @@
     "README.md"
   ],
   "engines": {
-    "node": ">=18"
+    "node": ">=22"
   },
   "scripts": {
     "test": "node --test test/*.test.js"
@@ -26,10 +26,14 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/MengyangGao/infoMatrix.git"
+    "url": "git+https://github.com/MengyangGao/infomatrix.git"
   },
   "publishConfig": {
     "access": "public",
     "provenance": true
+  },
+  "dependencies": {
+    "tar": "^7.5.22",
+    "yauzl": "^3.4.0"
   }
 }

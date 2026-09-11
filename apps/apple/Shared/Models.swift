@@ -232,10 +232,18 @@ public struct OPMLExportResult: Codable, Sendable {
 public struct RefreshDueResult: Codable, Sendable {
     public let refreshedCount: Int
     public let totalItemCount: Int
-
+    public let failedCount: Int
+    public init(refreshedCount: Int, totalItemCount: Int, failedCount: Int = 0) {
+        self.refreshedCount = refreshedCount; self.totalItemCount = totalItemCount; self.failedCount = failedCount
+    }
     enum CodingKeys: String, CodingKey {
-        case refreshedCount = "refreshed_count"
-        case totalItemCount = "total_item_count"
+        case refreshedCount = "refreshed_count", totalItemCount = "total_item_count", failedCount = "failed_count"
+    }
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        refreshedCount = try values.decode(Int.self, forKey: .refreshedCount)
+        totalItemCount = try values.decode(Int.self, forKey: .totalItemCount)
+        failedCount = try values.decodeIfPresent(Int.self, forKey: .failedCount) ?? 0
     }
 }
 
@@ -445,7 +453,7 @@ public struct PushEndpointRegistration: Identifiable, Codable, Sendable {
     }
 }
 
-public struct ArticleDetail: Codable, Sendable {
+public struct ArticleDetail: Identifiable, Codable, Sendable {
     public let id: String
     public let title: String
     public let kind: String

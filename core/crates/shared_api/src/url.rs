@@ -23,15 +23,21 @@ pub fn enforce_web_url(url: &Url, label: &str) -> Result<(), SharedApiError> {
 }
 
 pub fn derive_site_url_from_feed(feed_url: &Url) -> Option<Url> {
-    let host = feed_url.host_str()?;
-    Url::parse(&format!("{}://{host}", feed_url.scheme())).ok()
+    enforce_web_url(feed_url, "feed URL").ok()?;
+    let mut root = feed_url.clone();
+    root.set_path("/");
+    root.set_query(None);
+    root.set_fragment(None);
+    let _ = root.set_username("");
+    let _ = root.set_password(None);
+    Some(root)
 }
 
 pub fn feed_icon_url(site_url: Option<&Url>, feed_url: &Url) -> Option<String> {
-    let host = site_url
-        .and_then(|url| url.host_str().map(ToOwned::to_owned))
-        .or_else(|| feed_url.host_str().map(ToOwned::to_owned))?;
-    Some(format!("https://{host}/favicon.ico"))
+    derive_site_url_from_feed(site_url.unwrap_or(feed_url))?
+        .join("favicon.ico")
+        .ok()
+        .map(Into::into)
 }
 
 #[cfg(test)]

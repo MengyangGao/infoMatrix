@@ -11,6 +11,8 @@ on_error() {
 trap 'on_error "$?" "${BASH_LINENO[0]}" "$BASH_COMMAND"' ERR
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=tooling/scripts/release_common.sh
+source "$ROOT_DIR/tooling/scripts/release_common.sh"
 DIST_DIR="${ROOT_DIR}/dist"
 RELEASE_DIR="${DIST_DIR}/releases/macos"
 STAGE_DIR="${ROOT_DIR}/.derivedData/macos-release"
@@ -25,9 +27,9 @@ rm -rf "${RELEASE_DIR:?}/"*
 rm -rf "${APP_DIR}" "${STAGE_DIR}"
 mkdir -p "${STAGE_DIR}"
 
-VERSION="${INFOMATRIX_VERSION:-0.1.0}"
+VERSION="${INFOMATRIX_VERSION%%-*}"
 VERSION="${VERSION#v}"
-BUILD_NUMBER="${INFOMATRIX_BUILD_NUMBER:-$(date +%Y%m%d%H%M%S)}"
+BUILD_NUMBER="$INFOMATRIX_BUILD_NUMBER"
 MACOS_SIGNING_IDENTITY="${INFOMATRIX_MACOS_SIGNING_IDENTITY:-}"
 MACOS_NOTARIZE="${INFOMATRIX_MACOS_NOTARIZE:-0}"
 MACOS_NOTARY_PROFILE="${INFOMATRIX_MACOS_NOTARY_PROFILE:-}"
@@ -119,23 +121,10 @@ assess_gatekeeper() {
   echo "Set INFOMATRIX_MACOS_SIGNING_IDENTITY and INFOMATRIX_MACOS_NOTARIZE=1 for distributable macOS releases." >&2
 }
 
-run_xcodegen() {
-  if command -v mint >/dev/null 2>&1; then
-    mint run xcodegen
-    return
-  fi
-
-  if command -v xcodegen >/dev/null 2>&1; then
-    xcodegen
-    return
-  fi
-
-  echo "Unable to find XcodeGen. Install mint or xcodegen before packaging the macOS app." >&2
-  exit 1
-}
+run_xcodegen() { xcodegen generate; }
 
 echo "[1/3] Building Apple XCFramework..."
-"${ROOT_DIR}/tooling/scripts/build_apple_xcframework.sh"
+if [[ "${INFOMATRIX_APPLE_CORE_READY:-0}" != 1 ]]; then "${ROOT_DIR}/tooling/scripts/build_apple_xcframework.sh"; fi
 
 echo "[1.5/3] Generating Xcode project..."
 (cd "${ROOT_DIR}/apps/apple/XcodeGen" && run_xcodegen)
@@ -158,6 +147,7 @@ if ! (
     -derivedDataPath "${XCODE_BUILD_DIR}" \
     MARKETING_VERSION="${VERSION}" \
     CURRENT_PROJECT_VERSION="${BUILD_NUMBER}" \
+    ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO \
     build
 ) >"${xcode_log}" 2>&1; then
   while IFS= read -r line; do
@@ -168,7 +158,7 @@ if ! (
 fi
 rm -f "${xcode_log}"
 
-APP_SOURCE="${XCODE_BUILD_DIR}/Build/Products/Release/InfoMatrix-macOS.app"
+APP_SOURCE="${XCODE_BUILD_DIR}/Build/Products/Release/InfoMatrix.app"
 if [[ ! -d "${APP_SOURCE}" ]]; then
   echo "Unable to locate built macOS app bundle at ${APP_SOURCE}" >&2
   exit 1
@@ -228,3 +218,15 @@ echo "Done: ${ZIP_PATH}"
 if [[ -f "${DMG_PATH}" ]]; then
   echo "Done: ${DMG_PATH}"
 fi
+
+signing=adhoc
+if [[ -n "$MACOS_SIGNING_IDENTITY" ]]; then signing=signed; fi
+if [[ "$MACOS_NOTARIZE" == 1 ]]; then
+  if [[ -f "$DMG_PATH" ]]; then
+    codesign --force --timestamp --sign "$MACOS_SIGNING_IDENTITY" "$DMG_PATH"
+    notary_submit "$DMG_PATH"
+    xcrun stapler staple "$DMG_PATH"
+  fi
+  signing=notarized
+fi
+python3 "$ROOT_DIR/tooling/scripts/release_manifest.py" macos "$RELEASE_DIR" --signing "$signing"

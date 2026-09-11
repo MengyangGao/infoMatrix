@@ -23,6 +23,7 @@ pub async fn capture_webpage_snapshot(
     client: &Client,
     url: &Url,
 ) -> Result<WebpageCapture, SharedApiError> {
+    crate::url::enforce_web_url(url, "webpage URL")?;
     let response = client.get(url.clone()).send().await?;
 
     if !response.status().is_success() {
@@ -49,13 +50,14 @@ pub async fn capture_webpage_snapshot(
         }
     }
 
-    let html = response.text().await?;
+    let html = fetcher::read_text_limited(response, fetcher::MAX_DOCUMENT_BYTES).await?;
     let document = Html::parse_document(&html);
     let title = extract_webpage_title(&document)
         .or_else(|| webpage_fallback_title(&final_url))
         .filter(|value| !value.trim().is_empty());
-    let content_html = extract_webpage_body_html(&document);
-    let content_text = extract_webpage_body_text(&document);
+    let content_html =
+        extract_webpage_body_html(&document).map(|html| sanitize_html_fragment(&html));
+    let content_text = content_html.as_deref().map(parser::html_to_text);
 
     Ok(WebpageCapture { final_url, title, content_html, content_text })
 }
@@ -89,7 +91,12 @@ pub fn extract_from_selector(document: &Html, selector: &str) -> Option<Extracte
     for node in document.select(&selector) {
         let mut blocks = Vec::new();
         let mut saw_preformatted = false;
+        let mut included = std::collections::HashSet::new();
         for block in node.select(&block_selector) {
+            if block.ancestors().any(|ancestor| included.contains(&ancestor.id())) {
+                continue;
+            }
+            included.insert(block.id());
             let tag = block.value().name();
             let raw = block.text().collect::<String>();
             let text = if tag == "pre" {
@@ -98,7 +105,7 @@ pub fn extract_from_selector(document: &Html, selector: &str) -> Option<Extracte
             } else {
                 normalize_whitespace(&raw)
             };
-            if text.len() >= 8 {
+            if !text.is_empty() {
                 blocks.push(text);
             }
         }
@@ -111,7 +118,7 @@ pub fn extract_from_selector(document: &Html, selector: &str) -> Option<Extracte
 
         let minimum_length = if saw_preformatted { 1 } else { 240 };
         if content_text.len() >= minimum_length {
-            let content_html = Some(node.html());
+            let content_html = Some(sanitize_html_fragment(&node.html()));
             return Some(ExtractedContent { content_html, content_text, source: "web_extract" });
         }
     }

@@ -6,6 +6,8 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
+ammonia = "4.1.4"
+scraper.workspace = true
 atom_syndication.workspace = true
 chrono.workspace = true
 models = { path = "../models" }

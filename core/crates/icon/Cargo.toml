@@ -6,6 +6,7 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
+fetcher = { path = "../fetcher" }
 async-trait.workspace = true
 reqwest.workspace = true
 scraper.workspace = true

@@ -17,6 +17,7 @@ plugins {
 android {
     namespace = "com.infomatrix.reader"
     compileSdk = flutter.compileSdkVersion
+    buildToolsVersion = "36.0.0"
     ndkVersion = flutter.ndkVersion
 
     val keystoreProperties = Properties()

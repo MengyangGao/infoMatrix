@@ -230,15 +230,7 @@ pub(crate) struct OpmlExportResponse {
     pub(crate) feed_count: usize,
 }
 
-#[derive(Debug, Serialize)]
-pub(crate) struct RefreshResponse {
-    pub(crate) feed_id: String,
-    pub(crate) status: String,
-    pub(crate) fetched_http_status: u16,
-    pub(crate) item_count: usize,
-    pub(crate) notification_count: usize,
-    pub(crate) suppressed_notification_count: usize,
-}
+pub(crate) use shared_api::refresh::FeedRefreshResult as RefreshResponse;
 
 #[derive(Debug, Serialize)]
 pub(crate) struct DueFeedView {
@@ -257,6 +249,8 @@ pub(crate) struct RefreshDueQuery {
 
 #[derive(Debug, Serialize)]
 pub(crate) struct RefreshDueResponse {
+    pub(crate) failed_count: usize,
+    pub(crate) errors: Vec<shared_api::refresh::FeedRefreshFailure>,
     pub(crate) refreshed_count: usize,
     pub(crate) total_item_count: usize,
     pub(crate) results: Vec<RefreshResponse>,

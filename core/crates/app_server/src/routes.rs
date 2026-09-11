@@ -10,8 +10,8 @@ use crate::handlers::feeds::{
 };
 use crate::handlers::groups::{create_group, list_groups};
 use crate::handlers::items::{
-    create_entry, fetch_item_fulltext, get_item_detail, item_counts, list_all_items, list_items,
-    patch_item_state,
+    create_entry, delete_entry, fetch_item_fulltext, get_item_detail, item_counts, list_all_items,
+    list_items, patch_item_state, update_note,
 };
 use crate::handlers::notifications::{
     ack_notification_events, delete_feed_refresh_settings, delete_group_refresh_settings,
@@ -39,7 +39,10 @@ pub(crate) fn app_router(context: AppContext) -> Router {
         .route("/api/v1/entries", get(list_all_items).post(create_entry))
         .route("/api/v1/entries/counts", get(item_counts))
         .route("/api/v1/items/{item_id}", get(get_item_detail))
-        .route("/api/v1/entries/{item_id}", get(get_item_detail))
+        .route(
+            "/api/v1/entries/{item_id}",
+            get(get_item_detail).patch(update_note).delete(delete_entry),
+        )
         .route("/api/v1/items/{item_id}/fulltext", post(fetch_item_fulltext))
         .route("/api/v1/entries/{item_id}/fulltext", post(fetch_item_fulltext))
         .route("/api/v1/refresh/{feed_id}", post(refresh_feed))

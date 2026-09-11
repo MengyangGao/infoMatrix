@@ -65,8 +65,7 @@ impl DiscoveryHttpClient for ReqwestDiscoveryClient {
             .get(reqwest::header::CONTENT_TYPE)
             .and_then(|value| value.to_str().ok())
             .map(ToOwned::to_owned);
-        let body = response
-            .bytes()
+        let body = fetcher::read_body_limited(response, fetcher::MAX_DOCUMENT_BYTES)
             .await
             .map_err(|err| DiscoveryError::Network(err.to_string()))?
             .to_vec();

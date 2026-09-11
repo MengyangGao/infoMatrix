@@ -564,7 +564,7 @@ final class AppStateTests: XCTestCase {
         let dbPath = NativeReaderService.defaultDBPath()
 
         XCTAssertNotNil(dbPath)
-        XCTAssertTrue(dbPath?.hasSuffix(".infomatrix/infomatrix.db") == true)
+        XCTAssertTrue(dbPath?.hasSuffix("/infomatrix.db") == true)
     }
 
     func testAddSubscriptionAndBootstrap() async {
@@ -1361,7 +1361,7 @@ final class AppStateTests: XCTestCase {
         XCTAssertTrue(didRefresh)
         let refreshDueCallCount = await service.refreshDueCallCount()
         XCTAssertEqual(refreshDueCallCount, 1)
-        XCTAssertEqual(state.errorMessage, "已刷新 1 个到期订阅，共 1 条条目")
+        XCTAssertEqual(state.statusMessage, "已刷新 1 个到期订阅，共 1 条条目")
     }
 
     func testWebsiteDiscoveryPresentsMultipleFeedsForSelection() async {

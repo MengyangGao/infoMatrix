@@ -2,10 +2,10 @@
 
 const path = require('path');
 
-const REPO = 'MengyangGao/infoMatrix';
+const REPO = 'MengyangGao/infomatrix';
 
 function resolvePlatform(platform, arch) {
-  if (platform === 'darwin') {
+  if (platform === 'darwin' && ['x64', 'arm64'].includes(arch)) {
     return {
       artifact: 'InfoMatrix-macos.zip',
       checksumFile: 'InfoMatrix-macos.SHA256SUMS',
@@ -36,8 +36,8 @@ function releaseUrl(version, filename) {
   return `https://github.com/${REPO}/releases/download/v${version}/${filename}`;
 }
 
-function executablePath(installDir, platform) {
-  return path.join(installDir, resolvePlatform(platform, process.arch).executable);
+function executablePath(installDir, platform, arch = process.arch) {
+  return path.join(installDir, resolvePlatform(platform, arch).executable);
 }
 
 module.exports = {

@@ -48,3 +48,9 @@ impl From<storage::StorageError> for SharedApiError {
         Self::Internal(value.to_string())
     }
 }
+
+impl From<fetcher::FetchError> for SharedApiError {
+    fn from(value: fetcher::FetchError) -> Self {
+        Self::Internal(value.to_string())
+    }
+}

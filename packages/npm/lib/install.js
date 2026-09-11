@@ -1,139 +1,91 @@
 'use strict';
-
 const crypto = require('crypto');
 const fs = require('fs');
-const https = require('https');
 const os = require('os');
 const path = require('path');
-const { spawnSync } = require('child_process');
-
-const { resolvePlatform, releaseUrl } = require('./platform');
-
+const transport = require('./download');
+const { extract } = require('./extract');
+const { resolvePlatform, releaseUrl, executablePath } = require('./platform');
 const VERSION = require('../package.json').version;
+const OWNER = 'InfoMatrix-installer-v1';
 
-function cacheDir() {
-  return path.join(os.homedir(), '.cache', 'infomatrix-cli', VERSION);
+function cacheDir(version = VERSION, platform = process.platform, arch = process.arch) {
+  if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) throw new Error('Invalid release version');
+  resolvePlatform(platform, arch);
+  return path.join(os.homedir(), '.cache', 'infomatrix-cli', version, `${platform}-${arch}`);
 }
-
-function markerPath() {
-  return path.join(cacheDir(), '.installed');
+function markerPath(installDir = cacheDir()) { return path.join(installDir, '.installed'); }
+function readMarker(installDir) {
+  try { return JSON.parse(fs.readFileSync(markerPath(installDir), 'utf8')); }
+  catch { return null; }
 }
-
-function httpsGet(url) {
-  return new Promise((resolve, reject) => {
-    https.get(url, { headers: { 'User-Agent': 'infomatrix-npm-installer' } }, (res) => {
-      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-        resolve(httpsGet(res.headers.location));
-        return;
-      }
-      if (res.statusCode !== 200) {
-        reject(new Error(`Download failed: ${url} (HTTP ${res.statusCode})`));
-        return;
-      }
-      const chunks = [];
-      res.on('data', (chunk) => chunks.push(chunk));
-      res.on('end', () => resolve(Buffer.concat(chunks)));
-      res.on('error', reject);
-    }).on('error', reject);
-  });
-}
-
-function sha256(buffer) {
-  return crypto.createHash('sha256').update(buffer).digest('hex');
-}
-
-async function fetchChecksum(version, checksumFile, artifact) {
-  const url = releaseUrl(version, checksumFile);
-  const text = (await httpsGet(url)).toString('utf8');
+function checksum(text, artifact) {
   for (const line of text.split(/\r?\n/)) {
-    const parts = line.trim().split(/\s+/);
-    if (parts.length === 2 && parts[1] === artifact) {
-      return parts[0].toLowerCase();
-    }
+    const match = /^([a-fA-F0-9]{64})\s+\*?(.+)$/.exec(line.trim());
+    if (match && match[2] === artifact) return match[1].toLowerCase();
   }
-  throw new Error(`Checksum for ${artifact} not found in ${checksumFile}`);
+  throw new Error(`No valid checksum for ${artifact}`);
 }
-
-function extract(artifactPath, installDir, platform) {
-  fs.mkdirSync(installDir, { recursive: true });
-  if (platform === 'darwin') {
-    run('unzip', ['-o', artifactPath, '-d', installDir]);
-    const app = path.join(installDir, 'InfoMatrix.app');
-    if (fs.existsSync(app)) {
-      run('xattr', ['-dr', 'com.apple.quarantine', app], { stdio: 'ignore' });
+function acquireLock(file) {
+  try { fs.writeFileSync(file, JSON.stringify({ owner: OWNER, pid: process.pid }), { flag: 'wx', mode: 0o600 }); }
+  catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+    let lock;
+    try { lock = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { throw new Error(`Invalid installation lock: ${file}`); }
+    if (lock.owner !== OWNER || !Number.isInteger(lock.pid) || lock.pid < 1) throw new Error(`Unrecognized installation lock: ${file}`);
+    try { process.kill(lock.pid, 0); }
+    catch (failure) {
+      if (failure.code === 'ESRCH') { fs.unlinkSync(file); return acquireLock(file); }
+      throw failure;
     }
-    return;
-  }
-  if (platform === 'linux') {
-    run('tar', ['-xzf', artifactPath, '-C', installDir]);
-    const exe = path.join(installDir, 'InfoMatrix-linux', 'InfoMatrix');
-    if (fs.existsSync(exe)) {
-      fs.chmodSync(exe, 0o755);
-    }
-    return;
-  }
-  if (platform === 'win32') {
-    run('powershell.exe', [
-      '-NoProfile',
-      '-Command',
-      `Expand-Archive -Path '${artifactPath}' -DestinationPath '${installDir}' -Force`,
-    ]);
-    return;
-  }
-  throw new Error(`Unsupported platform: ${platform}`);
-}
-
-function run(cmd, args, options = {}) {
-  const result = spawnSync(cmd, args, { stdio: 'pipe', ...options });
-  if (result.status !== 0) {
-    const err = (result.stderr || '').toString().trim() || `${cmd} exited ${result.status}`;
-    throw new Error(err);
+    throw new Error('Another InfoMatrix installation is in progress; retry when it finishes');
   }
 }
 
-async function install(options = {}) {
+// The optional transport argument permits deterministic offline installer tests.
+async function install(options = {}, io = transport) {
   const platform = options.platform || process.platform;
   const arch = options.arch || process.arch;
   const version = options.version || VERSION;
-  const installDir = options.installDir || cacheDir();
-
+  const defaultDir = cacheDir(version, platform, arch);
+  const installDir = path.resolve(options.installDir || defaultDir);
   const { artifact, checksumFile } = resolvePlatform(platform, arch);
-  const marker = markerPath();
-  if (fs.existsSync(marker) && !options.force) {
-    return { installDir, alreadyInstalled: true };
+  fs.mkdirSync(path.dirname(installDir), { recursive: true });
+  const lockFile = installDir + '.install-lock';
+  acquireLock(lockFile);
+  let staging;
+  let backup;
+  try {
+    const marker = readMarker(installDir);
+    if (fs.existsSync(installDir) && fs.readdirSync(installDir).length && marker?.owner !== OWNER) {
+      throw new Error('Refusing to replace a nonempty directory not owned by the InfoMatrix installer');
+    }
+    if (!options.force && marker?.version === version && marker.platform === platform && marker.arch === arch && fs.existsSync(executablePath(installDir, platform, arch))) {
+      return { installDir, alreadyInstalled: true };
+    }
+    staging = fs.mkdtempSync(path.join(path.dirname(installDir), '.infomatrix-stage-'));
+    const archive = path.join(staging, artifact);
+    const expected = checksum(await io.text(releaseUrl(version, checksumFile)), artifact);
+    await io.download(releaseUrl(version, artifact), archive);
+    const actual = await transport.sha256(archive);
+    if (actual !== expected) throw new Error(`Checksum mismatch for ${artifact}`);
+    const unpacked = path.join(staging, 'unpacked');
+    await extract(archive, unpacked, platform);
+    const target = executablePath(unpacked, platform, arch);
+    if (!fs.existsSync(target)) throw new Error(`Archive is missing ${path.basename(target)}`);
+    if (platform === 'linux') fs.chmodSync(target, 0o755);
+    fs.writeFileSync(markerPath(unpacked), JSON.stringify({ owner: OWNER, version, platform, arch, sha256: actual }) + '\n');
+    if (fs.existsSync(installDir)) {
+      backup = installDir + '.backup-' + crypto.randomUUID();
+      fs.renameSync(installDir, backup);
+    }
+    try { fs.renameSync(unpacked, installDir); }
+    catch (error) { if (backup) { fs.renameSync(backup, installDir); backup = null; } throw error; }
+    if (backup) { fs.rmSync(backup, { recursive: true }); backup = null; }
+    return { installDir, alreadyInstalled: false };
+  } finally {
+    if (staging) fs.rmSync(staging, { recursive: true, force: true });
+    fs.unlinkSync(lockFile);
   }
-
-  const artifactUrl = releaseUrl(version, artifact);
-  const [artifactBuffer, expectedChecksum] = await Promise.all([
-    httpsGet(artifactUrl),
-    fetchChecksum(version, checksumFile, artifact),
-  ]);
-
-  const actualChecksum = sha256(artifactBuffer);
-  if (actualChecksum !== expectedChecksum) {
-    throw new Error(`Checksum mismatch for ${artifact}: expected ${expectedChecksum}, got ${actualChecksum}`);
-  }
-
-  fs.rmSync(installDir, { recursive: true, force: true });
-  fs.mkdirSync(installDir, { recursive: true });
-
-  const artifactPath = path.join(installDir, artifact);
-  fs.writeFileSync(artifactPath, artifactBuffer);
-
-  extract(artifactPath, installDir, platform);
-  fs.unlinkSync(artifactPath);
-  fs.writeFileSync(marker, '');
-
-  return { installDir, alreadyInstalled: false };
 }
-
-module.exports = { install, cacheDir, markerPath };
-
-if (require.main === module) {
-  install().then(({ installDir, alreadyInstalled }) => {
-    console.log(`InfoMatrix ${alreadyInstalled ? 'already installed' : 'installed'} at ${installDir}`);
-  }).catch((err) => {
-    console.error(err.message);
-    process.exit(1);
-  });
-}
+module.exports = { install, cacheDir, markerPath, checksum };

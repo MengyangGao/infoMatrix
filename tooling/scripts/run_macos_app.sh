@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-set -euo pipefail
-
+set -Eeuo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-
-"${ROOT_DIR}/tooling/scripts/package_macos_app.sh"
-open -W "${ROOT_DIR}/dist/InfoMatrix.app"
+"$ROOT_DIR/tooling/scripts/package_macos_release.sh"
+exec "$ROOT_DIR/dist/InfoMatrix.app/Contents/MacOS/InfoMatrix" "$@"

@@ -29,6 +29,9 @@ pub struct ParsedFeed {
 /// Parser errors.
 #[derive(Debug, Error)]
 pub enum ParseError {
+    /// Input exceeds the parser resource bound.
+    #[error("feed exceeds the 8 MiB parsing limit")]
+    TooLarge,
     /// Unsupported or undetected feed format.
     #[error("unsupported feed format")]
     UnsupportedFormat,
@@ -45,20 +48,8 @@ pub enum ParseError {
 
 /// Detect feed type from content-type hint and body root structure.
 pub fn detect_feed_type(body: &[u8], content_type: Option<&str>) -> FeedType {
-    if let Some(ctype) = content_type.map(|v| v.to_ascii_lowercase()) {
-        if ctype.contains("application/rss+xml") {
-            return FeedType::Rss;
-        }
-        if ctype.contains("application/atom+xml") {
-            return FeedType::Atom;
-        }
-        if ctype.contains("application/feed+json") || ctype.contains("application/json") {
-            return FeedType::JsonFeed;
-        }
-    }
-
     let text = String::from_utf8_lossy(body);
-    let trimmed = text.trim_start();
+    let trimmed = text.trim_start_matches('\u{feff}').trim_start();
     if trimmed.starts_with("<rss") || trimmed.contains("<rss ") {
         return FeedType::Rss;
     }
@@ -73,6 +64,18 @@ pub fn detect_feed_type(body: &[u8], content_type: Option<&str>) -> FeedType {
         }
     }
 
+    if let Some(ctype) = content_type.map(|v| v.to_ascii_lowercase()) {
+        if ctype.contains("application/rss+xml") {
+            return FeedType::Rss;
+        }
+        if ctype.contains("application/atom+xml") {
+            return FeedType::Atom;
+        }
+        if ctype.contains("application/feed+json") || ctype.contains("application/json") {
+            return FeedType::JsonFeed;
+        }
+    }
+
     FeedType::Unknown
 }
 
@@ -82,7 +85,10 @@ pub fn parse_feed(
     body: &[u8],
     content_type: Option<&str>,
 ) -> Result<ParsedFeed, ParseError> {
-    match detect_feed_type(body, content_type) {
+    if body.len() > 8 * 1024 * 1024 {
+        return Err(ParseError::TooLarge);
+    }
+    let mut parsed = match detect_feed_type(body, content_type) {
         FeedType::Rss => parse_rss(source_feed_id, body),
         FeedType::Atom => parse_atom(source_feed_id, body),
         FeedType::JsonFeed => parse_json_feed(source_feed_id, body),
@@ -90,12 +96,27 @@ pub fn parse_feed(
             .or_else(|_| parse_atom(source_feed_id, body))
             .or_else(|_| parse_json_feed(source_feed_id, body))
             .map_err(|_| ParseError::UnsupportedFormat),
+    }?;
+    for item in &mut parsed.items {
+        item.id = scoped_item_id(source_feed_id, item);
+        item.content_html = item.content_html.as_deref().map(ammonia::clean);
     }
+    Ok(parsed)
+}
+
+/// Deterministic identity within one subscription; a GUID is not globally unique.
+pub fn scoped_item_id(source_feed_id: &str, item: &NormalizedItem) -> String {
+    let (_, identity) = dedup_key(item);
+    let mut hash = Sha256::new();
+    hash.update(source_feed_id.as_bytes());
+    hash.update([0]);
+    hash.update(identity.as_bytes());
+    format!("itm_{}", to_hex(&hash.finalize()))
 }
 
 /// Build dedup key using the configured precedence order.
 pub fn dedup_key(item: &NormalizedItem) -> (DedupReason, String) {
-    if let Some(external) = item.external_item_id.as_ref() {
+    if let Some(external) = item.external_item_id.as_ref().filter(|v| !v.trim().is_empty()) {
         return (DedupReason::ExternalId, external.clone());
     }
     if let (Some(url), Some(published_at)) = (item.canonical_url.as_ref(), item.published_at) {
@@ -125,7 +146,7 @@ fn parse_rss(source_feed_id: &str, body: &[u8]) -> Result<ParsedFeed, ParseError
         .items()
         .iter()
         .map(|item| {
-            let external_item_id = item.guid().map(|g| g.value().to_owned());
+            let external_item_id = non_empty(item.guid().map(|g| g.value().trim().to_owned()));
             let canonical_url = item.link().and_then(|v| Url::parse(v).ok());
             let title_value =
                 item.title().map(ToOwned::to_owned).unwrap_or_else(|| "(untitled)".to_owned());
@@ -138,8 +159,8 @@ fn parse_rss(source_feed_id: &str, body: &[u8]) -> Result<ParsedFeed, ParseError
             }
             let content_text = content_html
                 .as_ref()
-                .map(|v| strip_html_tags(v))
-                .or_else(|| summary.as_ref().map(|v| strip_html_tags(v)))
+                .map(|v| html_to_text(v))
+                .or_else(|| summary.as_ref().map(|v| html_to_text(v)))
                 .filter(|value| !value.trim().is_empty());
             let published_at = item.pub_date().and_then(parse_datetime);
             let updated_at = published_at;
@@ -149,13 +170,8 @@ fn parse_rss(source_feed_id: &str, body: &[u8]) -> Result<ParsedFeed, ParseError
                 summary.as_deref(),
                 content_html.as_deref(),
             );
-            let dedup_input = external_item_id
-                .clone()
-                .or_else(|| canonical_url.as_ref().map(ToString::to_string))
-                .unwrap_or_else(|| format!("{}:{}", title_value, raw_hash));
-
             NormalizedItem {
-                id: format!("itm_{}", stable_hash(&dedup_input)),
+                id: String::new(),
                 source_feed_id: source_feed_id.to_owned(),
                 external_item_id,
                 canonical_url,
@@ -194,8 +210,8 @@ fn parse_atom(source_feed_id: &str, body: &[u8]) -> Result<ParsedFeed, ParseErro
                 non_empty(entry.content().and_then(|c| c.value().map(ToOwned::to_owned)));
             let content_text = content_html
                 .as_ref()
-                .map(|v| strip_html_tags(v))
-                .or_else(|| summary.as_ref().map(|v| strip_html_tags(v)))
+                .map(|v| html_to_text(v))
+                .or_else(|| summary.as_ref().map(|v| html_to_text(v)))
                 .filter(|value| !value.trim().is_empty());
             let title_value = non_empty(Some(entry.title().to_string()))
                 .unwrap_or_else(|| "(untitled)".to_owned());
@@ -212,13 +228,8 @@ fn parse_atom(source_feed_id: &str, body: &[u8]) -> Result<ParsedFeed, ParseErro
                 summary.as_deref(),
                 content_html.as_deref(),
             );
-            let dedup_input = external_item_id
-                .clone()
-                .or_else(|| canonical_url.as_ref().map(ToString::to_string))
-                .unwrap_or_else(|| format!("{}:{}", title_value, raw_hash));
-
             NormalizedItem {
-                id: format!("itm_{}", stable_hash(&dedup_input)),
+                id: String::new(),
                 source_feed_id: source_feed_id.to_owned(),
                 external_item_id,
                 canonical_url,
@@ -263,7 +274,7 @@ fn parse_json_feed(source_feed_id: &str, body: &[u8]) -> Result<ParsedFeed, Pars
                 .content_text
                 .clone()
                 .filter(|v| !v.trim().is_empty())
-                .or_else(|| content_html.as_ref().map(|value| strip_html_tags(value)));
+                .or_else(|| content_html.as_ref().map(|value| html_to_text(value)));
             let author = item
                 .authors
                 .as_ref()
@@ -276,15 +287,10 @@ fn parse_json_feed(source_feed_id: &str, body: &[u8]) -> Result<ParsedFeed, Pars
                 &title_value,
                 canonical_url.as_ref(),
                 summary.as_deref(),
-                content_html.as_deref(),
+                content_html.as_deref().or(content_text.as_deref()),
             );
-            let dedup_input = external_item_id
-                .clone()
-                .or_else(|| canonical_url.as_ref().map(ToString::to_string))
-                .unwrap_or_else(|| format!("{}:{}", title_value, raw_hash));
-
             NormalizedItem {
-                id: format!("itm_{}", stable_hash(&dedup_input)),
+                id: String::new(),
                 source_feed_id: source_feed_id.to_owned(),
                 external_item_id,
                 canonical_url,
@@ -377,18 +383,18 @@ fn rss_image_enclosure_html(item: &rss::Item) -> Option<String> {
     Some(format!(r#"<p><img src="{}" alt="" /></p>"#, escape_html_attr(parsed.as_str())))
 }
 
-fn strip_html_tags(value: &str) -> String {
-    let mut output = String::with_capacity(value.len());
-    let mut inside_tag = false;
-    for c in value.chars() {
-        match c {
-            '<' => inside_tag = true,
-            '>' => inside_tag = false,
-            _ if !inside_tag => output.push(c),
-            _ => {}
-        }
-    }
-    output.trim().to_owned()
+/// Decode markup and entities for a safe, searchable plain-text preview.
+pub fn html_to_text(value: &str) -> String {
+    let clean = ammonia::clean(value);
+    let document = scraper::Html::parse_fragment(&clean);
+    document
+        .root_element()
+        .text()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn to_hex(bytes: &[u8]) -> String {
@@ -521,7 +527,7 @@ mod tests {
         assert_eq!(parsed.feed_type, FeedType::JsonFeed);
         assert_eq!(parsed.items.len(), 1);
         assert_eq!(parsed.items[0].title, "JSON Item One");
-        assert_eq!(parsed.items[0].id, "itm_fc26fe9629b24041");
+        assert_eq!(parsed.items[0].external_item_id.as_deref(), Some("json-item-1"));
     }
 
     #[test]
@@ -643,7 +649,7 @@ mod tests {
 
         assert_eq!(
             parsed.items[0].content_html.as_deref(),
-            Some(r#"<p><img src="https://example.com/image.png?x=1&amp;y=%22" alt="" /></p>"#)
+            Some(r#"<p><img src="https://example.com/image.png?x=1&amp;y=%22" alt=""></p>"#)
         );
     }
 }

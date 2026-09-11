@@ -2,14 +2,14 @@
 
 const { spawn } = require('child_process');
 const fs = require('fs');
-const path = require('path');
-
-const { install, cacheDir } = require('./install');
+const { install } = require('./install');
 const { executablePath } = require('./platform');
 
 async function launch(args = []) {
-  const installDir = cacheDir();
-  await install();
+  const { installDir } = await install({
+    version: process.env.INFOMATRIX_VERSION,
+    installDir: process.env.INFOMATRIX_INSTALL_DIR,
+  });
 
   const platform = process.platform;
   const target = executablePath(installDir, platform);
@@ -32,7 +32,7 @@ async function launch(args = []) {
     }
 
     child.on('error', reject);
-    child.on('exit', (code) => resolve(code));
+    child.on('exit', (code, signal) => signal ? reject(new Error(`InfoMatrix exited after ${signal}`)) : resolve(code ?? 1));
   });
 }
 

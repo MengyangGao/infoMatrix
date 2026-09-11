@@ -1,0 +1,108 @@
+{
+  "date": "2026-09-12",
+  "version": "0.2.0",
+  "baseline": "49a1329",
+  "environment": {
+    "host": "macOS arm64",
+    "rust": "1.97.0",
+    "flutter": "3.44.8",
+    "dart": "3.12.2",
+    "xcode": "26.3",
+    "node": "26.8.1",
+    "android": "API 36 arm64 AOSP ATD emulator"
+  },
+  "tests": {
+    "rust": {
+      "passed": 119
+    },
+    "swift": {
+      "total": 34,
+      "passed": 33,
+      "skipped": 1,
+      "failed": 0,
+      "skip_reason": "Optional live external-feed smoke not enabled"
+    },
+    "flutter": {
+      "passed": 13
+    },
+    "android_device_integration": {
+      "passed": 1,
+      "scope": "Bundled Rust JNI library, app data directory, isolated note edit/search/state/delete and worker restart"
+    },
+    "npm": {
+      "passed": 12
+    },
+    "release_contract": {
+      "passed": 5
+    },
+    "c_abi_fixture_scenarios": {
+      "passed": 4
+    }
+  },
+  "checks": [
+    "cargo fmt --all --check",
+    "cargo clippy --locked --workspace --all-targets -- -D warnings",
+    "flutter analyze",
+    "dart format --output=none --set-exit-if-changed lib test integration_test",
+    "actionlint .github/workflows/*.yml",
+    "shellcheck tooling/scripts/*.sh",
+    "version.py",
+    "npm ci and npm pack --dry-run"
+  ],
+  "advisories": {
+    "rust_known_vulnerabilities": 0,
+    "rust_informational": [
+      "RUSTSEC-2025-0057: transitive fxhash is unmaintained"
+    ],
+    "npm_known_vulnerabilities": 0,
+    "meaning": "Database snapshot, not a guarantee of security"
+  },
+  "packages": {
+    "macos": {
+      "built": true,
+      "launched": true,
+      "signing": "adhoc",
+      "notarized": false,
+      "artifacts": [
+        "zip",
+        "dmg"
+      ]
+    },
+    "ios": {
+      "built": true,
+      "launched": "iOS 26.3 simulator",
+      "signing": "unsigned",
+      "artifacts": [
+        "simulator zip"
+      ]
+    },
+    "android": {
+      "built": true,
+      "launched": true,
+      "signing": "development",
+      "artifacts": [
+        "apk",
+        "aab"
+      ],
+      "apk_signature_verified": true,
+      "apk_16k_zip_alignment_verified": true
+    },
+    "windows": {
+      "built_locally": false,
+      "status": "native CI job configured, not executed on this branch"
+    },
+    "linux": {
+      "built_locally": false,
+      "status": "native CI job configured, not executed on this branch"
+    }
+  },
+  "not_validated": [
+    "new remote CI/release workflow execution",
+    "Apple notarization or device provisioning",
+    "live multi-device CloudKit",
+    "Windows/Linux clean-machine install",
+    "Play Store/App Store/MSIX publication",
+    "large-library latency/scale"
+  ],
+  "publication": "No push, tag, release, npm publish or Homebrew update performed"
+}

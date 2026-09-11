@@ -28,7 +28,7 @@ pub(crate) fn resolve_runtime_config_with_env(
     args: impl IntoIterator<Item = String>,
     get_env: impl Fn(&str) -> Option<String>,
 ) -> Result<RuntimeConfig, Box<dyn std::error::Error>> {
-    let mut db_path = get_env("INFOMATRIX_DB_PATH").unwrap_or_else(default_db_path);
+    let mut db_path = get_env("INFOMATRIX_DB_PATH").map(Ok).unwrap_or_else(default_db_path)?;
     let mut bind_addr = get_env("INFOMATRIX_BIND_ADDR")
         .and_then(|value| value.parse::<SocketAddr>().ok())
         .unwrap_or_else(|| SocketAddr::from(([127, 0, 0, 1], 3199)));

@@ -37,9 +37,12 @@ where
         Err(error) => return Err(respond_error(error)),
     };
 
-    match operation(parsed) {
-        Ok(output) => Ok(respond_ok(output)),
-        Err(error) => Err(respond_error(error)),
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| operation(parsed))) {
+        Ok(Ok(output)) => Ok(respond_ok(output)),
+        Ok(Err(error)) => Err(respond_error(error)),
+        Err(_) => Err(respond_error(
+            "The core operation failed unexpectedly; no response is available".into(),
+        )),
     }
 }
 

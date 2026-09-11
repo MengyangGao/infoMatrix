@@ -1,12 +1,5 @@
-# iOS Target Notes
+# iOS target
 
-SwiftUI package scaffolding is in `apps/apple/Shared` and links the Rust core through `apps/apple/Frameworks/InfoMatrixCore.xcframework`.
+The iOS app shares `apps/apple/Shared` with macOS and links a generated Rust XCFramework. Run `tooling/scripts/package_ios_release.sh` from the root. The simulator ZIP is written to `dist/releases/ios`; the app bundle remains in `.derivedData/ios-release/Build/Products/Release-iphonesimulator`.
 
-## Release Notes
-
-- Keep the iOS shell behavior aligned with macOS and the shared Rust contract.
-- Rebuild the Apple XCFramework with `tooling/scripts/build_apple_xcframework.sh` whenever the Rust FFI surface changes.
-- Use `tooling/scripts/release_check.sh` from the repository root to validate the combined release path on this workstation.
-- For a focused simulator build, use `xcodebuild -project apps/apple/XcodeGen/InfoMatrix.xcodeproj -scheme InfoMatrix-iOS -configuration Release -sdk iphonesimulator build`.
-- For a simulator package, run `tooling/scripts/package_ios_release.sh`; it leaves `dist/InfoMatrix-iOS.app` in place and zips the same bundle to `dist/releases/ios/InfoMatrix-iOS-simulator.zip`.
-- Set `INFOMATRIX_IOS_DEVICE_RELEASE=1` together with `INFOMATRIX_IOS_TEAM_ID` and `INFOMATRIX_IOS_EXPORT_METHOD` to produce a device archive and export an IPA for TestFlight or App Store Connect.
+Rebuild the XCFramework whenever Rust changes. Device export and CloudKit require owner signing/provisioning; see [release instructions](../../../docs/release.md). Simulator validation is recorded in [the modernization report](../../../docs/modernization.md).

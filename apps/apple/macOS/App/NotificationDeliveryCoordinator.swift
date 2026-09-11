@@ -11,6 +11,7 @@ final class NotificationDeliveryCoordinator: ObservableObject {
     private let pollInterval: Duration
     private var pollTask: Task<Void, Never>?
     private var didRequestAuthorization = false
+    @Published private(set) var lastErrorMessage: String?
 
     init(service: ReaderService, pollIntervalSeconds: Int = 60) {
         self.service = service
@@ -42,7 +43,7 @@ final class NotificationDeliveryCoordinator: ObservableObject {
     }
 
     func syncPendingNotifications() async {
-        guard supportsSystemNotifications, await ensureAuthorizationIfNeeded() else {
+        guard supportsSystemNotifications else {
             await updateBadgeCount()
             return
         }
@@ -54,17 +55,14 @@ final class NotificationDeliveryCoordinator: ObservableObject {
                 return
             }
 
-            var deliveredIDs: [String] = []
+            guard await ensureAuthorizationIfNeeded() else { return }
             for event in events {
                 try await deliver(event)
-                deliveredIDs.append(event.id)
+                _ = try await service.acknowledgeNotificationEvents(eventIDs: [event.id])
             }
-
-            if !deliveredIDs.isEmpty {
-                _ = try await service.acknowledgeNotificationEvents(eventIDs: deliveredIDs)
-            }
+            lastErrorMessage = nil
         } catch {
-            // Keep delivery best-effort and deterministic; failures are surfaced via the UI shell.
+            lastErrorMessage = error.localizedDescription
         }
 
         await updateBadgeCount()
@@ -96,9 +94,9 @@ final class NotificationDeliveryCoordinator: ObservableObject {
     }
 
     private func ensureAuthorizationIfNeeded() async -> Bool {
-        guard !didRequestAuthorization else {
-            return true
-        }
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        if settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional { return true }
+        guard settings.authorizationStatus == .notDetermined, !didRequestAuthorization else { return false }
 
         didRequestAuthorization = true
         do {

@@ -340,7 +340,10 @@ fn entry_summary_output_from_row(row: storage::ItemSummaryRow) -> EntryOutput {
         source_title: None,
         canonical_url: row.canonical_url.map(|value| value.to_string()),
         published_at: row.published_at,
-        summary_preview: row.summary_preview,
+        summary_preview: row
+            .summary_preview
+            .as_deref()
+            .and_then(shared_api::presentation::clean_preview_text),
         summary: None,
         content_html: None,
         content_text: None,
@@ -356,6 +359,11 @@ fn entry_detail_output_from_row(
     summary_preview: Option<String>,
     content_html_override: Option<String>,
 ) -> EntryOutput {
+    let prepared_html = shared_api::presentation::prepare_display_html(
+        content_html_override.as_deref().or(row.content_html.as_deref()),
+        row.content_text.as_deref(),
+        row.summary.as_deref(),
+    );
     EntryOutput {
         id: row.id,
         title: row.title,
@@ -368,11 +376,35 @@ fn entry_detail_output_from_row(
         published_at: row.published_at,
         summary_preview,
         summary: row.summary,
-        content_html: content_html_override.or(row.content_html),
+        content_html: prepared_html,
         content_text: row.content_text,
         is_read: row.is_read,
         is_starred: row.is_starred,
         is_saved_for_later: row.is_saved_for_later,
         is_archived: row.is_archived,
     }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateNoteInput {
+    pub db_path: Option<String>,
+    pub item_id: String,
+    pub title: String,
+    pub content_text: String,
+}
+pub fn update_note(payload: UpdateNoteInput) -> Result<EntryOutput, String> {
+    let mut storage = crate::storage::open_storage(&payload.db_path)?;
+    let row = storage
+        .update_note(&payload.item_id, &payload.title, &payload.content_text)
+        .map_err(|e| e.to_string())?;
+    Ok(entry_detail_output_from_row(row, None, None))
+}
+pub fn delete_entry(payload: FullTextInput) -> Result<serde_json::Value, String> {
+    let storage = crate::storage::open_storage(&payload.db_path)?;
+    let detail = storage.get_item_detail(&payload.item_id).map_err(|e| e.to_string())?;
+    if detail.source_kind == models::EntrySourceKind::Feed {
+        return Err("Use Archive to hide a feed article".into());
+    }
+    storage.delete_entry(&payload.item_id).map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({}))
 }

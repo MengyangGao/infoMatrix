@@ -19,7 +19,6 @@ apps/apple/XcodeGen/*.xcworkspace
 # Flutter/Dart
 .dart_tool/
 .packages
-pubspec.lock
 build/
 dist/
 apps/flutter/android/key.properties
@@ -33,3 +32,10 @@ reference/
 
 # Local reference repos (do not vendor upstream source)
 reference/netnewswire/
+
+# Local tools and test output
+**/__pycache__/
+node_modules/
+
+# Native Android outputs are built, not versioned.
+apps/flutter/android/app/src/main/jniLibs/

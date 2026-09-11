@@ -19,6 +19,7 @@ pub fn rebind_items_to_feed(feed_id: &str, items: &[NormalizedItem]) -> Vec<Norm
         .cloned()
         .map(|mut item| {
             item.source_feed_id = feed_id.to_owned();
+            item.id = parser::scoped_item_id(feed_id, &item);
             item
         })
         .collect()

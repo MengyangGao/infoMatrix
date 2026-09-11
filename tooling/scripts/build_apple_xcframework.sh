@@ -5,7 +5,9 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 CORE_DIR="${ROOT_DIR}/core"
 APPLE_DIR="${ROOT_DIR}/apps/apple"
 SHARED_DIR="${APPLE_DIR}/Shared"
-BUILD_DIR="${ROOT_DIR}/.derivedData/xcframework"
+mkdir -p "${ROOT_DIR}/.derivedData"
+BUILD_DIR="$(mktemp -d "${ROOT_DIR}/.derivedData/xcframework.XXXXXX")"
+trap 'rm -rf "$BUILD_DIR"' EXIT
 XCFRAMEWORK_NAME="InfoMatrixCore.xcframework"
 OUTPUT_PATH="${APPLE_DIR}/Frameworks/${XCFRAMEWORK_NAME}"
 
@@ -26,7 +28,7 @@ echo "Installing Rust targets..."
 rustup target add $MACOS_ARM64 $MACOS_X86_64 $IOS_ARM64 $IOS_SIM_ARM64 $IOS_SIM_X86_64
 
 # Ensure rustup-managed toolchain takes precedence over Homebrew
-RUSTUP_BIN="$(rustup which rustc | xargs dirname)"
+RUSTUP_BIN="$(dirname "$(rustup which rustc)")"
 export PATH="${RUSTUP_BIN}:${PATH}"
 
 echo "Building Rust core for all Apple targets..."
@@ -60,12 +62,17 @@ mkdir -p "${BUILD_DIR}/Headers"
 cp "${SHARED_DIR}/InfoMatrixCore.h" "${BUILD_DIR}/Headers/"
 cp "${SHARED_DIR}/module.modulemap" "${BUILD_DIR}/Headers/"
 
-# Create XCFramework
-rm -rf "${OUTPUT_PATH}"
+# Create and validate the replacement before removing the previous build.
+STAGING_DIR="$(mktemp -d "${BUILD_DIR}/staging.XXXXXX")"
+trap 'rm -rf "$BUILD_DIR"' EXIT
 xcodebuild -create-xcframework \
     -library "${BUILD_DIR}/macOS/libInfoMatrixCore.a" -headers "${BUILD_DIR}/Headers" \
     -library "${BUILD_DIR}/iOS/libInfoMatrixCore.a" -headers "${BUILD_DIR}/Headers" \
     -library "${BUILD_DIR}/iOS-simulator/libInfoMatrixCore.a" -headers "${BUILD_DIR}/Headers" \
-    -output "${OUTPUT_PATH}"
+    -output "${STAGING_DIR}/${XCFRAMEWORK_NAME}"
+
+plutil -lint "${STAGING_DIR}/${XCFRAMEWORK_NAME}/Info.plist"
+rm -rf "${OUTPUT_PATH}"
+mv "${STAGING_DIR}/${XCFRAMEWORK_NAME}" "${OUTPUT_PATH}"
 
 echo "XCFramework created at: ${OUTPUT_PATH}"

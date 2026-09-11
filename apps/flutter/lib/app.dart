@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'core/ffi_reader_backend.dart';
@@ -97,6 +98,11 @@ class InfoMatrixApp extends StatelessWidget {
           ),
         ),
       ),
+      darkTheme: ThemeData(
+          useMaterial3: true,
+          colorScheme: ColorScheme.fromSeed(
+              seedColor: seed, brightness: Brightness.dark)),
+      themeMode: ThemeMode.system,
       home: _BootstrapPage(
         backendFactory: backendFactory ?? () => FfiReaderBackend(),
       ),
@@ -124,16 +130,33 @@ class _BootstrapPageState extends State<_BootstrapPage> {
   }
 
   Future<void> _initialize() async {
+    setState(() {
+      _error = null;
+    });
+    ReaderBackend? backend;
     try {
-      final backend = widget.backendFactory();
+      backend = widget.backendFactory();
+      await backend.health();
+      if (!mounted) {
+        await backend.close();
+        return;
+      }
       setState(() {
         _backend = backend;
       });
     } catch (error) {
+      await backend?.close();
+      if (!mounted) return;
       setState(() {
         _error = error.toString();
       });
     }
+  }
+
+  @override
+  void dispose() {
+    unawaited(_backend?.close());
+    super.dispose();
   }
 
   @override
@@ -150,16 +173,14 @@ class _BootstrapPageState extends State<_BootstrapPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Text('Rust 核心加载失败',
+              Text('InfoMatrix 无法启动',
                   style: Theme.of(context).textTheme.titleLarge),
               const SizedBox(height: 8),
               SelectableText(_error!),
               const SizedBox(height: 12),
               const Text(
-                '请先在仓库根目录执行：\n'
-                '1) cd core && cargo build -p ffi_bridge\n'
-                '2) 设置 INFOMATRIX_FFI_LIB_PATH 指向生成的动态库\n'
-                '   或保持默认路径 core/target/{debug|release}',
+                '请确认安装包完整，或重新安装 InfoMatrix。\n'
+                '你的本地资料不会因为重新安装而自动删除。',
               ),
               const SizedBox(height: 12),
               FilledButton(

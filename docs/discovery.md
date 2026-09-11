@@ -33,9 +33,9 @@
   - direct feed probe and parser validation first
   - discovery fallback when direct probe is not a feed
 - Apple SwiftUI shell now uses explicit candidate selection when discovery returns multiple valid feeds:
-  - run `POST /api/v1/discover`
+  - call the native discovery contract (HTTP equivalent: `POST /api/v1/discover`)
   - present discovered candidates to the user
-  - subscribe chosen candidate via `POST /api/v1/subscriptions`
+  - subscribe through the native bridge (HTTP equivalent: `POST /api/v1/subscriptions`)
 - Shell clients keep a direct-feed fallback path for ambiguous or discovery-failing URLs so subscription still works when a feed URL is not obvious from the path alone.
 - Discovery no longer requires the entry page to be reachable; it can still succeed from fallback probes.
 - After subscription is created, backend still resolves a feed icon candidate from site HTML, but icon caching is now treated as background work so subscription completion is not blocked on icon downloads.
@@ -62,3 +62,5 @@
 - gzip/br/deflate support
 - explicit User-Agent
 - relative URL resolution
+
+Feed/page response bodies are capped at 8 MiB, icons at 512 KiB. Body inspection precedes MIME fallback so a mislabeled RSS/Atom/JSON response can still parse. HTTP local development URLs preserve their scheme and explicit port.

@@ -44,6 +44,8 @@ char *infomatrix_core_ack_notification_events_json(const char *input);
 char *infomatrix_core_list_sync_events_json(const char *input);
 char *infomatrix_core_ack_sync_events_json(const char *input);
 char *infomatrix_core_apply_sync_events_json(const char *input);
+char *infomatrix_core_update_note_json(const char *input);
+char *infomatrix_core_delete_entry_json(const char *input);
 void infomatrix_core_free_string(char *ptr);
 
 #endif /* InfoMatrixCore_h */

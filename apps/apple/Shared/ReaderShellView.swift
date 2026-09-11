@@ -34,7 +34,10 @@ public struct ReaderShellView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     @State private var subscriptionInput: String = ""
+    @State private var compactColumn: NavigationSplitViewColumn = .sidebar
 
+    @State private var editingNote: ArticleDetail?
+    @State private var deletingEntry: ArticleDetail?
     @State private var editingFeed: Feed?
     @State private var editTitle: String = ""
     @State private var editGroupID: String = ""
@@ -93,14 +96,17 @@ public struct ReaderShellView: View {
     }
 
     public var body: some View {
-        NavigationSplitView {
-            sidebarColumn
+        NavigationSplitView(preferredCompactColumn: $compactColumn) {
+            sidebarColumn.navigationSplitViewColumnWidth(min: 220, ideal: 250, max: 320)
         } content: {
-            articleColumn
+            articleColumn.navigationSplitViewColumnWidth(min: 300, ideal: 350, max: 460)
         } detail: {
             detailColumn
         }
         .navigationSplitViewStyle(.balanced)
+        #if os(macOS)
+        .frame(minWidth: 1040, minHeight: 640)
+        #endif
         .task {
             await state.bootstrap()
             requestInitialFocus()
@@ -166,9 +172,20 @@ public struct ReaderShellView: View {
                             activeComposer = nil
                         }
                     }
-                }
+                }, isSaving: state.isLoading, errorMessage: state.errorMessage
             )
         }
+        .sheet(item: $editingNote) { detail in
+            EntryComposerSheet(kind: .note, onCancel: { editingNote = nil }, onSaveBookmark: { _, _, _ in }, onSaveNote: { title, body in
+                Task { if await state.updateNote(itemID: detail.id, title: title, body: body) { editingNote = nil } }
+            }, initialTitle: detail.title, initialBody: detail.contentText ?? "", isEditing: true, isSaving: state.isLoading, errorMessage: state.errorMessage)
+        }
+        .confirmationDialog("删除这条内容？", isPresented: Binding(get: { deletingEntry != nil }, set: { if !$0 { deletingEntry = nil } })) {
+            if let detail = deletingEntry {
+                Button("删除", role: .destructive) { Task { _ = await state.deleteEntry(itemID: detail.id); deletingEntry = nil } }
+            }
+            Button("取消", role: .cancel) { deletingEntry = nil }
+        } message: { Text("这会删除本地保存的内容，并在启用同步时同步删除。") }
         .sheet(item: $notificationSettingsTarget) { target in
             NotificationSettingsSheet(
                 target: target,
@@ -215,7 +232,8 @@ public struct ReaderShellView: View {
         ) { result in
             switch result {
             case .success:
-                state.errorMessage = "OPML 导出成功"
+                state.errorMessage = nil
+                state.statusMessage = "OPML 导出成功"
             case .failure(let error):
                 state.errorMessage = "OPML 导出失败: \(error.localizedDescription)"
             }
@@ -265,6 +283,7 @@ public struct ReaderShellView: View {
                             ForEach(SmartFeedShortcut.allCases, id: \.self) { shortcut in
                                 Button {
                                     state.didSelectFeed(shortcut.selectionID)
+                                    compactColumn = .content
                                 } label: {
                                     SidebarSummaryRow(
                                         icon: shortcut.icon,
@@ -307,6 +326,7 @@ public struct ReaderShellView: View {
                                     HStack(spacing: 6) {
                                         Button {
                                             state.selectGroup(group.id)
+                                    compactColumn = .content
                                         } label: {
                                             SidebarSummaryRow(
                                                 icon: "folder.fill",
@@ -418,7 +438,11 @@ public struct ReaderShellView: View {
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
-                .buttonStyle(.bordered)
+#if os(macOS)
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+#endif
+                .fixedSize()
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
@@ -434,21 +458,20 @@ public struct ReaderShellView: View {
                     .padding(.horizontal, 12)
                     .padding(.top, 8)
             }
+            else if let message = state.statusMessage {
+                Text(message).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 12).padding(.top, 8)
+            }
 
             ScrollViewReader { proxy in
-                List {
+                List(selection: Binding<String?>(get: { state.selectedItemID }, set: { value in
+                    state.didSelectItem(value)
+                    if value != nil { compactColumn = .detail }
+                })) {
                     ForEach(groupedItems, id: \.title) { group in
                         Section {
                             ForEach(group.items) { item in
-                                Button {
-                                    state.didSelectItem(item.id)
-                                } label: {
-                                    ArticleRow(
-                                        item: item,
-                                        isSelected: state.selectedItemID == item.id
-                                    )
-                                }
-                                .buttonStyle(.plain)
+                                ArticleRow(item: item, isSelected: state.selectedItemID == item.id)
+                                .tag(item.id)
                                 .listRowInsets(EdgeInsets(top: 4, leading: 10, bottom: 4, trailing: 10))
                                 .listRowSeparator(.hidden)
                                 .id(item.id)
@@ -505,6 +528,7 @@ public struct ReaderShellView: View {
 
                     Text(detail.title)
                         .font(.system(size: 28, weight: .bold, design: .rounded))
+                        .fixedSize(horizontal: false, vertical: true)
                         .lineSpacing(1)
 
                     if let source = detail.canonicalURL?.host {
@@ -513,6 +537,7 @@ public struct ReaderShellView: View {
                             .foregroundStyle(.secondary)
                     }
 
+                    ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ActionChip(title: detail.isRead ? "未读" : "已读", systemImage: "checkmark.circle") {
                             state.toggleRead(detail.id, current: detail.isRead)
@@ -529,10 +554,16 @@ public struct ReaderShellView: View {
                         ActionChip(title: detail.isArchived ? "取消归档" : "归档", systemImage: "archivebox") {
                             state.toggleArchived(detail.id, current: detail.isArchived)
                         }
-                        ActionChip(title: "抓取全文", systemImage: "text.alignleft") {
-                            Task { await state.fetchFullTextForSelectedItem() }
+                        if detail.canonicalURL != nil {
+                            ActionChip(title: "抓取全文", systemImage: "text.alignleft") { Task { await state.fetchFullTextForSelectedItem() } }
                         }
-                        Spacer()
+                        if detail.kind == "note" {
+                            ActionChip(title: "编辑", systemImage: "square.and.pencil") { state.errorMessage = nil; editingNote = detail }
+                        }
+                        if detail.sourceKind != "feed" {
+                            ActionChip(title: "删除", systemImage: "trash") { deletingEntry = detail }
+                        }
+                    }.disabled(state.isLoading)
                     }
                 }
                 .padding(.horizontal, 22)
@@ -550,7 +581,7 @@ public struct ReaderShellView: View {
             .animation(.easeOut(duration: 0.2), value: detail.id)
         } else {
             VStack(alignment: .leading, spacing: 12) {
-                Text(state.feeds.isEmpty ? "还没有订阅" : emptyDetailTitle)
+                Text(emptyDetailTitle)
                     .font(.system(size: 32, weight: .bold, design: .rounded))
                 Text(emptyDetailSubtitle)
                     .font(.body)
@@ -650,9 +681,7 @@ public struct ReaderShellView: View {
         guard let selection = state.selectedFeedID else {
             return "从左侧选择一个条目，或者搜索内容。"
         }
-        if state.feeds.isEmpty {
-            return "先添加一个网站或 Feed，InfoMatrix 会自动发现可订阅源。"
-        }
+
         if selection == AppState.allItemsSelectionID {
             return "左侧可以切换未读、星标、稍后读和归档，也可以直接搜索当前收件箱。"
         }
@@ -799,13 +828,14 @@ public struct ReaderShellView: View {
     private var syncStatusCard: some View {
         Group {
             if let syncStatus = state.syncStatus {
+                DisclosureGroup(syncStatus.enabled ? "iCloud 同步" : "本地资料 · 同步选项") {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 8) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("iCloud 同步")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.secondary)
-                            Text(accountStateLabel(for: syncStatus.accountState))
+                            Text(syncStatus.enabled ? accountStateLabel(for: syncStatus.accountState) : "尚未启用")
                                 .font(.headline)
                         }
 
@@ -862,6 +892,7 @@ public struct ReaderShellView: View {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .stroke(Color.secondary.opacity(0.10), lineWidth: 1)
                 )
+                }
             }
         }
     }
@@ -994,6 +1025,7 @@ public struct ReaderShellView: View {
     private func feedRow(_ feed: Feed) -> some View {
         Button {
             state.didSelectFeed(feed.id)
+                                    compactColumn = .content
         } label: {
             SidebarFeedRow(feed: feed, isSelected: state.selectedFeedID == feed.id)
         }
@@ -1583,11 +1615,18 @@ private struct EntryComposerSheet: View {
     let onSaveBookmark: (_ url: String, _ title: String, _ note: String?) -> Void
     let onSaveNote: (_ title: String, _ body: String) -> Void
 
+    var initialTitle: String = ""
+    var initialBody: String = ""
+    var isEditing: Bool = false
+    var isSaving: Bool = false
+    var errorMessage: String? = nil
+
     @State private var url: String = ""
     @State private var title: String = ""
     @State private var note: String = ""
 
     var body: some View {
+        ScrollView {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 6) {
                 Text(sheetTitle)
@@ -1640,6 +1679,7 @@ private struct EntryComposerSheet: View {
                     .stroke(Color.secondary.opacity(0.14), lineWidth: 1)
             )
 
+            if let errorMessage { Text(errorMessage).foregroundStyle(.red).font(.caption) }
             HStack(spacing: 10) {
                 if kind == .bookmark {
                     Text("标题可以不填，保存后会自动抓取网页标题和正文。")
@@ -1672,11 +1712,13 @@ private struct EntryComposerSheet: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
-                .disabled(isSaveDisabled)
+                .disabled(isSaveDisabled || isSaving)
             }
         }
         .padding(24)
-        .frame(width: 700, height: kind == .bookmark ? 520 : 490)
+        }
+        .readerSheetSize(width: 700, height: kind == .bookmark ? 560 : 530)
+        .onAppear { title = initialTitle; note = initialBody }
     }
 
     private var sheetTitle: String {
@@ -1684,7 +1726,7 @@ private struct EntryComposerSheet: View {
         case .bookmark:
             return "保存网页"
         case .note:
-            return "新建随想"
+            return isEditing ? "编辑随想" : "新建随想"
         }
     }
 
@@ -1769,15 +1811,21 @@ private struct ArticleHTMLView: View {
     let html: String
     let baseURL: URL?
     let suppressLeadingHeading: Bool
+    @State private var allowRemoteImages = false
 
     var body: some View {
-        EmbeddedWebView(
-            html: html,
-            baseURL: baseURL,
-            suppressLeadingHeading: suppressLeadingHeading
-        )
-            .frame(maxWidth: .infinity)
-            .frame(maxHeight: .infinity, alignment: .topLeading)
+        VStack(spacing: 0) {
+            if html.contains("<img") && !allowRemoteImages {
+                HStack {
+                    Text("外部图片已阻止").font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("加载图片") { allowRemoteImages = true }.font(.caption)
+                }.padding(.horizontal, 18).padding(.vertical, 8)
+            }
+            EmbeddedWebView(html: html, baseURL: baseURL, suppressLeadingHeading: suppressLeadingHeading, allowRemoteImages: allowRemoteImages)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .onChange(of: baseURL) { _, _ in allowRemoteImages = false }
     }
 }
 
@@ -1786,6 +1834,7 @@ private struct EmbeddedWebView: NSViewRepresentable {
     let html: String
     let baseURL: URL?
     let suppressLeadingHeading: Bool
+    let allowRemoteImages: Bool
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
@@ -1794,6 +1843,7 @@ private struct EmbeddedWebView: NSViewRepresentable {
     func makeNSView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+        configuration.websiteDataStore = .nonPersistent()
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.setValue(false, forKey: "drawsBackground")
         webView.navigationDelegate = context.coordinator
@@ -1805,33 +1855,53 @@ private struct EmbeddedWebView: NSViewRepresentable {
             webView,
             html: html,
             baseURL: baseURL,
-            suppressLeadingHeading: suppressLeadingHeading
+            suppressLeadingHeading: suppressLeadingHeading,
+            allowRemoteImages: allowRemoteImages
         ) {
             webView.loadHTMLString(
-                htmlTemplate(html, suppressLeadingHeading: suppressLeadingHeading),
+                htmlTemplate(html, suppressLeadingHeading: suppressLeadingHeading, allowRemoteImages: allowRemoteImages),
                 baseURL: baseURL
             )
         }
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate {
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
+            if action.navigationType == .linkActivated {
+                if let url = action.request.url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+                    #if os(macOS)
+                    NSWorkspace.shared.open(url)
+                    #else
+                    UIApplication.shared.open(url)
+                    #endif
+                }
+                decisionHandler(.cancel)
+            } else {
+                decisionHandler(action.navigationType == .other ? .allow : .cancel)
+            }
+        }
+
         private var lastLoadedHTML: String?
         private var lastLoadedBaseURLString: String?
         private var lastLoadedSuppressLeadingHeading: Bool?
+        private var lastLoadedAllowRemoteImages: Bool?
 
         func loadIfNeeded(
             _ webView: WKWebView,
             html: String,
             baseURL: URL?,
-            suppressLeadingHeading: Bool
+            suppressLeadingHeading: Bool,
+            allowRemoteImages: Bool
         ) -> Bool {
             let baseURLString = baseURL?.absoluteString
             guard lastLoadedHTML != html
                 || lastLoadedBaseURLString != baseURLString
                 || lastLoadedSuppressLeadingHeading != suppressLeadingHeading
+                || lastLoadedAllowRemoteImages != allowRemoteImages
             else {
                 return false
             }
+            lastLoadedAllowRemoteImages = allowRemoteImages
             lastLoadedHTML = html
             lastLoadedBaseURLString = baseURLString
             lastLoadedSuppressLeadingHeading = suppressLeadingHeading
@@ -1844,6 +1914,7 @@ private struct EmbeddedWebView: UIViewRepresentable {
     let html: String
     let baseURL: URL?
     let suppressLeadingHeading: Bool
+    let allowRemoteImages: Bool
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
@@ -1852,6 +1923,7 @@ private struct EmbeddedWebView: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+        configuration.websiteDataStore = .nonPersistent()
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.isOpaque = false
         webView.scrollView.isScrollEnabled = true
@@ -1864,33 +1936,53 @@ private struct EmbeddedWebView: UIViewRepresentable {
             webView,
             html: html,
             baseURL: baseURL,
-            suppressLeadingHeading: suppressLeadingHeading
+            suppressLeadingHeading: suppressLeadingHeading,
+            allowRemoteImages: allowRemoteImages
         ) {
             webView.loadHTMLString(
-                htmlTemplate(html, suppressLeadingHeading: suppressLeadingHeading),
+                htmlTemplate(html, suppressLeadingHeading: suppressLeadingHeading, allowRemoteImages: allowRemoteImages),
                 baseURL: baseURL
             )
         }
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate {
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
+            if action.navigationType == .linkActivated {
+                if let url = action.request.url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+                    #if os(macOS)
+                    NSWorkspace.shared.open(url)
+                    #else
+                    UIApplication.shared.open(url)
+                    #endif
+                }
+                decisionHandler(.cancel)
+            } else {
+                decisionHandler(action.navigationType == .other ? .allow : .cancel)
+            }
+        }
+
         private var lastLoadedHTML: String?
         private var lastLoadedBaseURLString: String?
         private var lastLoadedSuppressLeadingHeading: Bool?
+        private var lastLoadedAllowRemoteImages: Bool?
 
         func loadIfNeeded(
             _ webView: WKWebView,
             html: String,
             baseURL: URL?,
-            suppressLeadingHeading: Bool
+            suppressLeadingHeading: Bool,
+            allowRemoteImages: Bool
         ) -> Bool {
             let baseURLString = baseURL?.absoluteString
             guard lastLoadedHTML != html
                 || lastLoadedBaseURLString != baseURLString
                 || lastLoadedSuppressLeadingHeading != suppressLeadingHeading
+                || lastLoadedAllowRemoteImages != allowRemoteImages
             else {
                 return false
             }
+            lastLoadedAllowRemoteImages = allowRemoteImages
             lastLoadedHTML = html
             lastLoadedBaseURLString = baseURLString
             lastLoadedSuppressLeadingHeading = suppressLeadingHeading
@@ -1900,12 +1992,14 @@ private struct EmbeddedWebView: UIViewRepresentable {
 }
 #endif
 
-private func htmlTemplate(_ content: String, suppressLeadingHeading: Bool = false) -> String {
+func htmlTemplate(_ content: String, suppressLeadingHeading: Bool = false, allowRemoteImages: Bool = false) -> String {
+    let imageSources = allowRemoteImages ? "data: https: http:" : "data:"
     let headingRule = suppressLeadingHeading ? "        body > h1:first-child { display: none; }\n" : ""
     return """
     <html>
     <head>
       <meta charset="utf-8" />
+      <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src \(imageSources); style-src 'unsafe-inline'; font-src data:; frame-src 'none'; form-action 'none'; base-uri 'none'" />
       <meta name="viewport" content="width=device-width, initial-scale=1.0" />
       <style>
         :root {
@@ -2060,7 +2154,7 @@ private struct RefreshSettingsSheet: View {
                 }
             }
         }
-        .frame(minWidth: 420, minHeight: 240)
+        .readerSheetSize(width: 420, height: 240)
         .task {
             await load()
         }
@@ -2174,7 +2268,7 @@ private struct NotificationSettingsSheet: View {
                 }
             }
         }
-        .frame(minWidth: 520, minHeight: 620)
+        .readerSheetSize(width: 520, height: 620)
         .task {
             await load()
         }
@@ -2424,4 +2518,14 @@ private enum SmartFeedShortcut: CaseIterable {
         }
     }
 
+}
+
+private extension View {
+    @ViewBuilder func readerSheetSize(width: CGFloat, height: CGFloat) -> some View {
+        #if os(macOS)
+        self.frame(minWidth: width, minHeight: height)
+        #else
+        self.frame(maxWidth: .infinity)
+        #endif
+    }
 }

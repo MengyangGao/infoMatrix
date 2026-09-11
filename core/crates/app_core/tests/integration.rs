@@ -128,3 +128,29 @@ async fn discovery_pipeline_finds_feed_and_persists_items() {
     assert!(updated.is_starred);
     assert!(updated.is_saved_for_later);
 }
+
+#[tokio::test]
+async fn direct_subscription_rebinds_identity_before_persisting() {
+    let storage = storage::Storage::open_in_memory().unwrap();
+    storage.migrate().unwrap();
+    let mut app = InfoMatrixAppCore::new(storage);
+    let body = br#"<rss version="2.0"><channel><title>Fixture</title><link>https://example.com</link><description>x</description><item><guid>1</guid><title>Article</title></item></channel></rss>"#;
+    let mut ids = Vec::new();
+    for suffix in ["one", "two"] {
+        let url = url::Url::parse(&format!("https://example.com/{suffix}")).unwrap();
+        let service = FetchService::new(MockFetchClient {
+            response: FetchResponse {
+                final_url: url.clone(),
+                status: 200,
+                body: body.to_vec(),
+                content_type: None,
+                etag: None,
+                last_modified: None,
+                duration_ms: 0,
+            },
+        });
+        let feed = app.add_subscription_by_feed_url(&service, url.as_str()).await.unwrap();
+        ids.push(app.storage.list_item_ids_for_feed(&feed, 10).unwrap().remove(0));
+    }
+    assert_ne!(ids[0], ids[1]);
+}

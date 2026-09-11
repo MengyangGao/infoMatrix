@@ -6,6 +6,12 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+directories = "6"
+pulldown-cmark = "0.13"
+fetcher = { path = "../fetcher" }
 ammonia = "4"
 chrono.workspace = true
 models = { path = "../models" }

@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - Unreleased
+
+### Changed
+- Consolidated shared refresh/notification behavior and removed no-op Rust crates and the duplicate Flutter iOS scaffold.
+- Moved blocking native calls off Apple/Flutter UI execution; added stale-response guards and editable notes.
+- Aligned versions and locked Rust/Flutter/npm dependencies; rebuilt native packaging and draft-first release workflows.
+- Replaced tag-racing npm publication and automatic main-branch cask pushes with validated post-publication steps.
+
+### Fixed
+- Feed GUID collisions, repeated migration backfill, content loss after full-text capture, CJK search gaps, and missing refresh failure/backoff persistence.
+- Atomic sync journal writes, replay deduplication/deletion, and Swift event JSON encoding.
+- Android database paths, mandatory FFI smoke tests, iPhone launch-screen/fullscreen behavior, and macOS selection/layout.
+- Bounded downloads and archive extraction, staged npm installation, missing package lockfile, and incomplete Linux checksum manifests.
+
+See [the validation report](docs/modernization.md) for measured results and remaining platform/signing limitations. This revision has not been released.
+
 ## [0.1.5] - 2026-06-22
 
 ### Added

@@ -77,8 +77,7 @@ pub(crate) async fn discover_site_with_client(
         match fetch_first_successful_response(client, &page_candidates).await {
             Ok(page_response) => {
                 let final_site_url = page_response.url().clone();
-                let html = page_response
-                    .text()
+                let html = fetcher::read_text_limited(page_response, fetcher::MAX_DOCUMENT_BYTES)
                     .await
                     .map_err(|err| ApiError::Internal(err.to_string()))?;
                 let (site_title, candidates) =
@@ -217,8 +216,9 @@ pub(crate) async fn probe_discovered_feed_candidate(
         .get(reqwest::header::LAST_MODIFIED)
         .and_then(|value| value.to_str().ok())
         .map(ToOwned::to_owned);
-    let bytes =
-        response.bytes().await.map_err(|err| format!("candidate body read failed: {err}"))?;
+    let bytes = fetcher::read_body_limited(response, fetcher::MAX_DOCUMENT_BYTES)
+        .await
+        .map_err(|err| format!("candidate body read failed: {err}"))?;
     let parsed_feed = parse_feed("discovery_probe", &bytes, content_type.as_deref())
         .map_err(|err| err.to_string())?;
     let feed_type = if parsed_feed.feed_type == FeedType::Unknown {

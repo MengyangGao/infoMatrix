@@ -26,11 +26,10 @@ test('resolvePlatform rejects unsupported platforms', () => {
 
 test('releaseUrl contains repo and version', () => {
   const url = releaseUrl('0.1.4', 'InfoMatrix-macos.zip');
-  assert(url.includes('github.com/MengyangGao/infoMatrix/releases/download/v0.1.4/InfoMatrix-macos.zip'));
+  assert(url.includes('github.com/MengyangGao/infomatrix/releases/download/v0.1.4/InfoMatrix-macos.zip'));
 });
 
 test('executablePath resolves macOS app', () => {
-  Object.defineProperty(process, 'platform', { value: 'darwin' });
   const p = executablePath('/cache', 'darwin');
   assert.strictEqual(p, '/cache/InfoMatrix.app');
 });

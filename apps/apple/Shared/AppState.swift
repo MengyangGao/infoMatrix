@@ -47,11 +47,18 @@ public final class AppState: ObservableObject {
     @Published public private(set) var selectedItemDetail: ArticleDetail?
     @Published public var selectedFeedID: String?
     @Published public var selectedItemID: String?
+    @Published public var statusMessage: String?
     @Published public var errorMessage: String?
-    @Published public var isLoading: Bool
+    @Published public private(set) var isLoading: Bool
     @Published public var searchQuery: String
     @Published public private(set) var pendingDiscoverySelection: PendingDiscoverySelection?
     @Published public private(set) var syncStatus: CloudKitSyncStatus?
+
+    private var activeOperations = 0
+    private var listGeneration: UInt64 = 0
+
+    private func beginLoading() { activeOperations += 1; isLoading = true }
+    private func endLoading() { activeOperations = max(0, activeOperations - 1); isLoading = activeOperations > 0 }
 
     private let service: ReaderService
     private let syncCoordinator: CloudKitSyncCoordinator?
@@ -86,8 +93,8 @@ public final class AppState: ObservableObject {
     }
 
     public func reloadFeeds() async {
-        isLoading = true
-        defer { isLoading = false }
+        beginLoading()
+        defer { endLoading() }
 
         do {
             async let fetchedFeedsTask = service.listFeeds()
@@ -131,8 +138,8 @@ public final class AppState: ObservableObject {
             return false
         }
 
-        isLoading = true
-        defer { isLoading = false }
+        beginLoading()
+        defer { endLoading() }
 
         if looksLikeFeedURL(normalized) {
             if await subscribeDirectly(inputURL: normalized) {
@@ -172,8 +179,8 @@ public final class AppState: ObservableObject {
             return false
         }
 
-        isLoading = true
-        defer { isLoading = false }
+        beginLoading()
+        defer { endLoading() }
 
         do {
             let discovered = try await service.discoverSite(siteURL: normalized)
@@ -186,8 +193,8 @@ public final class AppState: ObservableObject {
 
     @discardableResult
     public func subscribeToDiscoveredFeed(_ candidate: DiscoverFeed) async -> Bool {
-        isLoading = true
-        defer { isLoading = false }
+        beginLoading()
+        defer { endLoading() }
 
         do {
             let feedID = try await service.addSubscription(
@@ -235,13 +242,14 @@ public final class AppState: ObservableObject {
             return false
         }
 
-        isLoading = true
-        defer { isLoading = false }
+        beginLoading()
+        defer { endLoading() }
 
         do {
             let result = try await service.importOPML(opmlXML: trimmed)
             await reloadFeeds()
-            errorMessage = "已导入 \(result.uniqueFeedCount) 个订阅（解析 \(result.parsedFeedCount) 条）"
+            errorMessage = nil
+            statusMessage = "已导入 \(result.uniqueFeedCount) 个订阅（解析 \(result.parsedFeedCount) 条）"
             return true
         } catch {
             errorMessage = error.localizedDescription
@@ -250,12 +258,13 @@ public final class AppState: ObservableObject {
     }
 
     public func exportOPML() async -> String? {
-        isLoading = true
-        defer { isLoading = false }
+        beginLoading()
+        defer { endLoading() }
 
         do {
             let result = try await service.exportOPML()
-            errorMessage = "已生成 OPML（\(result.feedCount) 个订阅）"
+            errorMessage = nil
+            statusMessage = "已生成 OPML（\(result.feedCount) 个订阅）"
             return result.opmlXML
         } catch {
             errorMessage = error.localizedDescription
@@ -265,13 +274,15 @@ public final class AppState: ObservableObject {
 
     @discardableResult
     public func refreshDueFeeds(limit: Int = 20) async -> Bool {
-        isLoading = true
-        defer { isLoading = false }
+        beginLoading()
+        defer { endLoading() }
 
         do {
             let result = try await service.refreshDueFeeds(limit: limit)
             await reloadFeeds()
-            errorMessage = "已刷新 \(result.refreshedCount) 个到期订阅，共 \(result.totalItemCount) 条条目"
+            errorMessage = nil
+            statusMessage = "已刷新 \(result.refreshedCount) 个到期订阅，共 \(result.totalItemCount) 条条目"
+            if result.failedCount > 0 { errorMessage = "\(result.failedCount) 个订阅刷新失败，已记录并安排重试" }
             return true
         } catch {
             errorMessage = error.localizedDescription
@@ -305,8 +316,8 @@ public final class AppState: ObservableObject {
     }
 
     public func removeFeed(_ feedID: String) async {
-        isLoading = true
-        defer { isLoading = false }
+        beginLoading()
+        defer { endLoading() }
 
         do {
             try await service.deleteFeed(feedID: feedID)
@@ -325,7 +336,8 @@ public final class AppState: ObservableObject {
     public func fetchFullTextForSelectedItem() async {
         guard let itemID = selectedItemID else { return }
         do {
-            selectedItemDetail = try await service.fetchFullText(itemID: itemID)
+            let detail = try await service.fetchFullText(itemID: itemID)
+            if selectedItemID == itemID { selectedItemDetail = detail }
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -483,13 +495,13 @@ public final class AppState: ObservableObject {
         let trimmedURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedNote = note?.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let parsedURL = URL(string: trimmedURL) else {
+        guard let parsedURL = URL(string: trimmedURL), ["http", "https"].contains(parsedURL.scheme?.lowercased() ?? ""), parsedURL.host != nil else {
             errorMessage = "请填写有效的网页 URL"
             return false
         }
 
-        isLoading = true
-        defer { isLoading = false }
+        beginLoading()
+        defer { endLoading() }
 
         do {
             let created = try await service.createEntry(
@@ -515,7 +527,8 @@ public final class AppState: ObservableObject {
             await reloadFeeds()
             selectedItemID = created.id
             selectedItemDetail = created
-            errorMessage = "已保存网页"
+            errorMessage = nil
+            statusMessage = "已保存网页"
             return true
         } catch {
             errorMessage = error.localizedDescription
@@ -532,8 +545,8 @@ public final class AppState: ObservableObject {
             return false
         }
 
-        isLoading = true
-        defer { isLoading = false }
+        beginLoading()
+        defer { endLoading() }
 
         do {
             let created = try await service.createEntry(
@@ -552,12 +565,40 @@ public final class AppState: ObservableObject {
             await reloadFeeds()
             selectedItemID = created.id
             selectedItemDetail = created
-            errorMessage = "已保存随想"
+            errorMessage = nil
+            statusMessage = "已保存随想"
             return true
         } catch {
             errorMessage = error.localizedDescription
             return false
         }
+    }
+
+    @discardableResult
+    public func updateNote(itemID: String, title: String, body: String) async -> Bool {
+        beginLoading()
+        defer { endLoading() }
+        do {
+            let updated = try await service.updateNote(itemID: itemID, title: title, contentText: body)
+            if selectedItemID == itemID { selectedItemDetail = updated }
+            await refreshVisibleItemsPreservingSelection(query: searchQuery)
+            errorMessage = nil; statusMessage = "已保存随想"
+            return true
+        } catch { errorMessage = error.localizedDescription; return false }
+    }
+
+    @discardableResult
+    public func deleteEntry(itemID: String) async -> Bool {
+        beginLoading()
+        defer { endLoading() }
+        do {
+            try await service.deleteEntry(itemID: itemID)
+            if selectedItemID == itemID { selectedItemID = nil; selectedItemDetail = nil }
+            _ = await refreshItemsForSelection(query: searchQuery)
+            applyScopeCounts(try await refreshScopeCounts())
+            errorMessage = nil; statusMessage = "已删除内容"
+            return true
+        } catch { errorMessage = error.localizedDescription; return false }
     }
 
     public func loadGlobalNotificationSettings() async -> GlobalNotificationSettings? {
@@ -738,46 +779,43 @@ public final class AppState: ObservableObject {
     }
 
     private func refreshItemsForSelection(query: String?) async -> Bool {
+        guard (query ?? "") == searchQuery else { return false }
+        listGeneration &+= 1
+        let generation = listGeneration
+        let selection = selectedFeedID
         do {
             let fetched = try await fetchItemsForSelection(query: query)
+            guard generation == listGeneration, selectedFeedID == selection, (query ?? "") == searchQuery else { return false }
             withAnimation(.snappy(duration: 0.18)) {
                 items = fetched.items
                 selectedFeedID = fetched.selectionID
                 selectedItemID = fetched.selectedItemID
             }
-
-            if let selectedItemID = fetched.selectedItemID {
-                selectedItemDetail = try await hydratedDetail(itemID: selectedItemID, allowFullText: false)
-            } else {
-                selectedItemDetail = nil
-            }
+            if let itemID = fetched.selectedItemID {
+                let detail = try await hydratedDetail(itemID: itemID, allowFullText: false)
+                if generation == listGeneration && selectedItemID == itemID { selectedItemDetail = detail }
+            } else { selectedItemDetail = nil }
             return true
         } catch {
-            errorMessage = error.localizedDescription
+            if generation == listGeneration { errorMessage = error.localizedDescription }
             return false
         }
     }
 
-    /// Refreshes the visible item list for the current selection without
-    /// discarding an active user selection. Used while an item is being opened
-    /// so that marking it read does not immediately deselect it.
+    /// Keep an opened article visible while its read flag removes it from an unread list.
     private func refreshVisibleItemsPreservingSelection(query: String?) async {
-        guard selectedFeedID != nil else { return }
+        guard let selection = selectedFeedID, (query ?? "") == searchQuery else { return }
+        listGeneration &+= 1
+        let generation = listGeneration
         do {
             let fetched = try await fetchItemsForSelection(query: query)
-            withAnimation(.snappy(duration: 0.18)) {
-                items = fetched.items
+            guard generation == listGeneration, selectedFeedID == selection, (query ?? "") == searchQuery else { return }
+            withAnimation(.snappy(duration: 0.18)) { items = fetched.items }
+            if let itemID = selectedItemID, fetched.items.contains(where: { $0.id == itemID }) {
+                let detail = try await hydratedDetail(itemID: itemID, allowFullText: false)
+                if generation == listGeneration && selectedItemID == itemID { selectedItemDetail = detail }
             }
-            if let selectedItemID,
-               fetched.items.contains(where: { $0.id == selectedItemID }) {
-                selectedItemDetail = try await hydratedDetail(
-                    itemID: selectedItemID,
-                    allowFullText: false
-                )
-            }
-        } catch {
-            errorMessage = error.localizedDescription
-        }
+        } catch { if generation == listGeneration { errorMessage = error.localizedDescription } }
     }
 
     private struct SelectionFetchResult {

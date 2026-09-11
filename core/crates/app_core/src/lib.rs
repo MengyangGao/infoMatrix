@@ -75,6 +75,7 @@ impl InfoMatrixAppCore {
                     .into_iter()
                     .map(|mut item| {
                         item.source_feed_id = feed_id.clone();
+                        item.id = parser::scoped_item_id(&feed_id, &item);
                         item
                     })
                     .collect();
@@ -218,10 +219,25 @@ impl InfoMatrixAppCore {
         request: &FetchRequest,
     ) -> Result<FetchOutcome, AppCoreError> {
         let current_feed = self.storage.get_feed(source_feed_id)?;
-        let outcome = service
-            .fetch_and_parse(source_feed_id, request)
-            .await
-            .map_err(|err| AppCoreError::Fetch(err.to_string()))?;
+        let outcome = match service.fetch_and_parse(source_feed_id, request).await {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                let status = match &error {
+                    fetcher::FetchError::UnexpectedStatus(status) => *status,
+                    fetcher::FetchError::Parse(_) => 422,
+                    _ => 599,
+                };
+                self.storage.record_fetch_result(
+                    source_feed_id,
+                    status,
+                    None,
+                    None,
+                    0,
+                    Some(&error.to_string()),
+                )?;
+                return Err(AppCoreError::Fetch(error.to_string()));
+            }
+        };
 
         match &outcome {
             FetchOutcome::NotModified(response) => {
@@ -239,7 +255,7 @@ impl InfoMatrixAppCore {
                 self.storage.upsert_feed(&NewFeed {
                     feed_url: current_feed.feed_url,
                     site_url: parsed.site_url.clone(),
-                    title: parsed.title.clone(),
+                    title: current_feed.title.clone().or(parsed.title.clone()),
                     feed_type: parsed.feed_type,
                 })?;
                 self.storage.record_fetch_result(

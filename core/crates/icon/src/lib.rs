@@ -102,8 +102,10 @@ impl IconHttpClient for ReqwestIconClient {
             .get(reqwest::header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
             .map(ToOwned::to_owned);
-        let bytes =
-            response.bytes().await.map_err(|err| IconError::Network(err.to_string()))?.to_vec();
+        let bytes = fetcher::read_body_limited(response, 512 * 1024)
+            .await
+            .map_err(|err| IconError::Network(err.to_string()))?
+            .to_vec();
 
         Ok(IconAsset { url: final_url, content_type, bytes })
     }

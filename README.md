@@ -1,183 +1,115 @@
 # InfoMatrix
 
-<p align="center">
-  <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License">
-  <img src="https://img.shields.io/badge/rust-core-ff6f00?logo=rust&logoColor=white" alt="Rust core">
-  <img src="https://img.shields.io/badge/swiftui-Apple%20shell-0D96F6?logo=swift&logoColor=white" alt="SwiftUI shell">
-  <img src="https://img.shields.io/badge/flutter-shell-02569B?logo=flutter&logoColor=white" alt="Flutter shell">
-  <img src="https://img.shields.io/badge/platform-macOS%20%2F%20iOS-111827" alt="Supported platforms">
-</p>
+**Feeds, saved pages, and notes. One library that lives on your device.**
 
-<p align="center">
-  RSS, read-it-later, and memos in one reader.
-</p>
+InfoMatrix is a local-first reader built with a shared Rust core, SwiftUI on Apple platforms, and Flutter on Windows, Linux, and Android. Subscribe to RSS/Atom/JSON Feed, save a page for later, or write a note without an account or a server.
 
-<p align="center">
-  <img src="assets/README/macos-main.png" alt="InfoMatrix main window" />
-</p>
+![InfoMatrix macOS reader](docs/assets/macos-reader.png)
 
-InfoMatrix is a cross-platform information aggregator built around three workflows:
+<details><summary>Search and mobile views</summary>
 
-- follow RSS, Atom, and JSON feeds
-- save webpages and articles for later
-- capture quick memos without leaving the reader
+![Chinese library search on macOS](docs/assets/macos-search.png)
+<img src="docs/assets/ios-reader.png" width="280" alt="InfoMatrix iPhone reader">
+<img src="docs/assets/ios-editor.png" width="280" alt="Editing a note on iPhone">
 
-Rust owns discovery, parsing, fetching, persistence, refresh scheduling, and notification policy.
-`app_core` is the shared orchestration layer for both shells.
-SwiftUI provides the Apple shell through a native `InfoMatrixCore.xcframework` built from the Rust FFI bridge.
-Flutter powers the Windows, Linux, and Android shell through the same Rust core contract.
+</details>
 
-## Download Releases
+Screenshots are captured from the running apps with local demo content. They are not design mockups.
 
-Pre-built release artifacts are published through [GitHub Releases](https://github.com/MengyangGao/infoMatrix/releases).
+## What works
 
-**macOS** users can install via Homebrew:
+- **Follow feeds:** direct subscription, website discovery with candidate selection, groups, and OPML import/export.
+- **Read and organize:** unread, starred, later, archive, and feed scopes; SQLite FTS5 search with a Chinese/Japanese/Korean substring fallback.
+- **Keep useful material:** saved webpages, explicit full-text capture, and editable notes. Captured full text survives later feed refreshes.
+- **Stay responsive:** Swift calls run off the main actor; Flutter uses separate persistent workers for database and network requests.
+- **Inspect failures:** bounded HTTP bodies, conditional refresh, persisted failure/backoff state, and notification audit records.
+- **Keep local ownership:** SQLite storage, transactional state changes, and a replayable sync journal. Apple CloudKit is optional and still needs live account/provisioning validation.
 
-```bash
-brew tap MengyangGao/infomatrix https://github.com/MengyangGao/infoMatrix
-brew install --cask infomatrix
-```
+No AI service, hosted database, or telemetry is required. Background refresh runs while the app is running; this is not a claim of unrestricted background execution on mobile operating systems. Apple notification delivery is implemented; Flutter does not yet deliver native notifications.
 
-**Cross-platform** users can install via npm:
+## Status and downloads
 
-```bash
-npm install -g @mengyanggao/infomatrix
-infomatrix
-```
+This branch prepares **0.2.0**; it has not been published. Existing downloads remain on [GitHub Releases](https://github.com/MengyangGao/infomatrix/releases). Existing Homebrew/npm versions may therefore differ from this source tree.
 
-Or download manually:
+| Target | App shell / package | Validation for this revision |
+| --- | --- | --- |
+| macOS 14+ | SwiftUI, universal ZIP + DMG | Built, ad-hoc signature verified, launched and exercised |
+| iOS 17+ | SwiftUI, simulator ZIP; optional signed IPA | Built and exercised in iOS 26.3 simulator |
+| Android API 24+ | Flutter, APK + AAB | Built, launched; native persistence test passed on API 36 |
+| Windows x64 | Flutter, portable ZIP; optional MSIX | Build and FFI checks configured in CI; not run on this Mac |
+| Linux x64 | Flutter, Ubuntu 24.04 DEB + tar.gz | Build and FFI checks configured in CI; not run on this Mac |
 
-| Platform | Primary | Fallback |
-|----------|---------|----------|
-| macOS | `InfoMatrix-macos.dmg` | `InfoMatrix-macos.zip` |
-| iOS Simulator | `InfoMatrix-iOS-simulator.zip` | — |
-| Windows | `InfoMatrix-windows-x64.msix` | `InfoMatrix-windows-x64.zip` |
-| Linux | `InfoMatrix-linux-x64.deb` | `InfoMatrix-linux-x64.tar.gz` |
-| Android | `InfoMatrix-android.apk` | `InfoMatrix-android.aab` |
+Preview packages are explicitly marked as unsigned, ad-hoc, or development-signed in their manifests. A simulator ZIP is not an iPhone installer. Store distribution and macOS notarization require the owner's signing setup.
 
-Each release includes `SHA256SUMS` files for artifact verification.
+## Quick start
 
-### Opening on macOS
+Use Rust **1.97.0** (pinned in `rust-toolchain.toml`), Flutter **3.44.8**, Python 3.10+, and Node 22+ for npm tooling. Apple builds additionally need full Xcode **26.3**, its iOS SDK, and XcodeGen. Select Xcode per command with `DEVELOPER_DIR` if your global developer path points to Command Line Tools.
 
-Official signed and notarized macOS releases can be opened normally. The Homebrew cask is updated for every stable release; signed and notarized releases open without a Gatekeeper prompt.
-
-For ad-hoc or pre-release builds that are not notarized, you may see **"InfoMatrix cannot be opened because the developer cannot be verified"**. To open such a build:
-
-1. Drag `InfoMatrix.app` into your **Applications** folder.
-2. Open **System Settings → Privacy & Security**.
-3. Scroll down to the **Security** section and click **"Open Anyway"** next to the InfoMatrix block message.
-4. Confirm when prompted.
-
-You only need to do this once. After the first launch, the app opens normally.
-
-## What You Can Do
-
-- Subscribe to feeds by pasting a feed URL or a website URL.
-- Discover feeds from websites when multiple candidates exist.
-- Import and export subscriptions with OPML.
-- Read in a three-pane layout: inbox, item list, and detail view.
-- Search across the current inbox and feed scopes.
-- Mark items read, starred, later, or archived.
-- Save a webpage directly into read-it-later, then review it later as a regular item.
-- Create a memo in a fast note composer.
-- Configure per-feed notifications, digest delivery, quiet hours, and priority feeds.
-- Let background refresh keep selected feeds current.
-- Pull full text on demand when an item needs a better reading view.
-
-## Features
-
-### RSS Reader
-
-- direct feed subscription
-- website discovery and candidate selection
-- OPML import/export
-- feed grouping
-- read/star/later/archive states
-- full-text extraction for article detail
-- background refresh with deterministic fetch behavior
-
-### Read It Later
-
-- paste a webpage or article URL
-- save the page into the later queue
-- attach an optional title or note
-- revisit the saved page from the same inbox flow as feeds
-
-### Memos
-
-- quick note composer for short thoughts
-- title + body entry flow
-- memo items appear alongside the rest of the inbox
-
-### Notifications
-
-- per-feed notification settings
-- immediate or digest delivery
-- quiet hours
-- high-priority feeds
-- keyword include/exclude filters
-- durable pending/delivered/suppressed state
-
-## Run Locally
-
-### macOS App
-
-Build or refresh the Apple XCFramework first when the Rust core changes:
+### macOS app
 
 ```bash
-tooling/scripts/build_apple_xcframework.sh
-```
-
-Run the Swift package tests:
-
-```bash
-cd apps/apple
-swift test --disable-sandbox
-```
-
-Open `apps/apple/XcodeGen/InfoMatrix.xcodeproj` in Xcode, select the `InfoMatrix-macOS` scheme, and run.
-
-Or use a single command:
-
-```bash
+brew install rustup xcodegen
+export PATH="/opt/homebrew/opt/rustup/bin:$PATH" # Homebrew on Apple Silicon
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 tooling/scripts/run_macos_app.sh
 ```
 
-To build a packaged app bundle:
+The script builds the Rust XCFramework, packages `dist/InfoMatrix.app`, and runs it. No development HTTP server is needed. A local ad-hoc package does not have a notarization ticket or CloudKit entitlement.
+
+### Rust core and Flutter development
 
 ```bash
-tooling/scripts/package_macos_app.sh
-open dist/InfoMatrix.app
+cd core
+cargo test --locked --workspace
+cargo build --locked -p ffi_bridge
+cd ../apps/flutter
+flutter pub get --enforce-lockfile
+flutter analyze
+flutter test
 ```
 
-For a full local release-style check:
+The FFI tests load the library from `core/target/debug`, or `INFOMATRIX_FFI_LIB_PATH` when explicitly set. A missing library fails the tests. For an Android package:
 
 ```bash
-tooling/scripts/release_check.sh
+# Requires Android SDK 36, build-tools 35 + 36, NDK 28.2.13676358, Java 17.
+INFOMATRIX_ANDROID_ALLOW_DEBUG_SIGNING=1 tooling/scripts/package_flutter_android_release.sh
 ```
 
-## Screenshots
+See [development](CONTRIBUTING.md) for platform setup, [release](docs/release.md) for all packaging commands, and [validation](docs/modernization.md) for tests actually run.
 
-Apple shell:
+### Isolated demo library
 
-<img src="assets/README/macos-main.png" alt="InfoMatrix macOS shell" />
+```bash
+python3 tooling/scripts/smoke_core.py --serve --demo-db /tmp/infomatrix-demo.sqlite
+# In another terminal, after packaging:
+INFOMATRIX_DB_PATH=/tmp/infomatrix-demo.sqlite dist/InfoMatrix.app/Contents/MacOS/InfoMatrix -infomatrix.cloudkit.enabled NO
+```
 
-## System Requirements
+This serves deterministic feeds and pages on loopback and creates a separate library. Keep the server running to exercise discovery, refresh and full-text capture. Normal app data uses the platform application data directory; see [storage](docs/data-model.md).
 
-- **macOS**: macOS 14 Sonoma or later, Apple Silicon or Intel
-- **iOS**: iOS 17 or later (simulator builds available for development)
-- **Windows**: Windows 10 version 1809 or later (x64)
-- **Linux**: Debian/Ubuntu-style distributions for the `.deb` package, or use the tarball
-- **Android**: Android 8.0 (API 26) or later
+## Architecture
 
-## Contributing
+```text
+SwiftUI ── detached native calls ──┐
+                                 ├── C ABI / JSON ── Rust core ── SQLite + FTS5
+Flutter ── DB + network workers ──┘                       │
+                                              bounded HTTP / feed parsing
+Optional local HTTP API ─────────────────────────────────┘
+```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development workflow and local checks.
+| Directory | Responsibility |
+| --- | --- |
+| `core/crates` | Fetching, parsing, discovery, storage, sync replay, refresh and notification policy |
+| `apps/apple` | Native Apple reader and optional CloudKit/local-notification adapters |
+| `apps/flutter` | Windows, Linux and Android reader, worker-isolate FFI bridge |
+| `tooling/scripts` | Version checks, builds, packaging and release verification |
+| `packages/npm` | Checksummed desktop downloader and launcher |
+| `docs` | Contracts, design decisions, real screenshots and validation evidence |
 
-## Security
+The optional HTTP server is a debugging/integration surface. Desktop and mobile apps call the Rust library directly. [Architecture details](docs/architecture.md) · [API](docs/api-contracts.md) · [Sync semantics](docs/sync.md)
 
-See [SECURITY.md](SECURITY.md) for the security policy and vulnerability reporting process.
+## Contributing and security
 
-## License
+[CONTRIBUTING.md](CONTRIBUTING.md) describes checks and boundaries. Report vulnerabilities using [SECURITY.md](SECURITY.md). Known limitations and the modernization audit are in [docs/modernization.md](docs/modernization.md).
 
-InfoMatrix is released under the [MIT License](LICENSE).
+[MIT License](LICENSE).

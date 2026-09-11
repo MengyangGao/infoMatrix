@@ -1,9 +1,7 @@
 //! Notification policy, scheduling, and delivery boundaries.
 
 pub mod audit;
-pub mod bridge;
 pub mod coordinator;
-pub mod delivery;
 pub mod policy;
 pub mod scheduler;
 

@@ -12,9 +12,7 @@ icon = { path = "../icon" }
 models = { path = "../models" }
 opml = { path = "../opml" }
 parser = { path = "../parser" }
-search = { path = "../search" }
 storage = { path = "../storage" }
-sync = { path = "../sync" }
 thiserror.workspace = true
 url.workspace = true
 uuid.workspace = true

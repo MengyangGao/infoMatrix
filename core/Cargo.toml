@@ -6,10 +6,8 @@ members = [
   "crates/storage",
   "crates/fetcher",
   "crates/icon",
-  "crates/sync",
   "crates/notifications",
   "crates/opml",
-  "crates/search",
   "crates/app_core",
   "crates/app_server",
   "crates/ffi_bridge",
@@ -18,7 +16,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "0.1.5"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
 authors = ["Mengyang Gao <gao.mengyang@outlook.com>"]
@@ -29,11 +27,11 @@ homepage = "https://github.com/MengyangGao/infoMatrix"
 anyhow = "1"
 async-trait = "0.1"
 axum = { version = "0.8", features = ["json", "macros"] }
-atom_syndication = "0.12"
+atom_syndication = "0.12.10"
 chrono = { version = "0.4", features = ["clock", "serde"] }
-quick-xml = { version = "0.38", features = ["serialize"] }
+quick-xml = { version = "0.42", features = ["serialize"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip", "brotli", "deflate", "json"] }
-rss = "2"
+rss = "2.1.2"
 rusqlite = { version = "0.37", features = ["bundled", "chrono", "serde_json", "uuid"] }
 scraper = "0.24"
 serde = { version = "1", features = ["derive"] }

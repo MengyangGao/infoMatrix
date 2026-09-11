@@ -1,35 +1,46 @@
-name: npm-publish
-
+name: Publish npm after release
 on:
-  push:
-    tags:
-      - "v*"
-  workflow_dispatch:
-
+  release:
+    types: [published]
 permissions:
   contents: read
   id-token: write
-
+concurrency:
+  group: npm-${{ github.event.release.tag_name }}
+  cancel-in-progress: false
 jobs:
   publish:
-    runs-on: ubuntu-latest
+    if: '!github.event.release.prerelease'
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: "20"
-          registry-url: "https://registry.npmjs.org"
-
-      - name: Publish to npm
-        shell: bash
+          ref: ${{ github.event.release.tag_name }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+          registry-url: https://registry.npmjs.org
+      - name: Verify version and published desktop artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          python3 tooling/scripts/version.py
+          test "$RELEASE_TAG" = "v$(cat VERSION)"
+          mkdir -p dist/published
+          gh release download "$RELEASE_TAG" --pattern 'InfoMatrix-macos.*' --pattern 'InfoMatrix-linux-x64.*' --pattern 'InfoMatrix-windows-x64.*' --dir dist/published
+          python3 tooling/scripts/prepare_release.py --directory dist/published --platforms macos windows linux
+      - run: npm ci && npm test
+        working-directory: packages/npm
+      - name: Publish with provenance
+        working-directory: packages/npm
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          cd packages/npm
-          npm version "${VERSION}" --no-git-tag-version
-          npm ci
-          npm test
-          npm publish --provenance --access public
+          version="$(node -p 'require("./package.json").version')"
+          if npm view "@mengyanggao/infomatrix@$version" version >/dev/null 2>&1; then
+            echo "Version $version is already published."
+          else
+            npm publish --provenance --access public
+          fi

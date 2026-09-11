@@ -1,72 +1,44 @@
-# Contributing to InfoMatrix
+# Contributing
 
-Thanks for helping improve InfoMatrix.
+Keep parsing, networking, persistence and domain mutations in Rust. Keep platform presentation, permissions and lifecycle in the shells. Preserve existing user data when changing the schema; add regressions for migrations, identity and state transitions.
 
-## Development workflow
+## Toolchains
 
-1. Make focused, reviewable changes.
-2. Keep core business logic in Rust crates, not UI layers.
-3. Add or update tests for behavior changes.
-4. Run Rust tests before opening a PR.
-5. Update `docs/` when architecture, schema, or discovery behavior changes.
+- Rust 1.97.0 through rustup; workspace `Cargo.lock` is committed.
+- Flutter 3.44.8 / Dart 3.12.2; `pubspec.lock` is committed. Windows builds require Visual Studio C++ desktop tools. Linux builds require clang, CMake, Ninja, pkg-config and GTK 3 development headers.
+- Full Xcode 26.3 + XcodeGen for Apple; use `DEVELOPER_DIR` rather than changing another user's global setup.
+- Android SDK platform 36, build-tools 35.0.0 and 36.0.0, NDK 28.2.13676358, Java 17. The older build-tools are also needed by Flutter plugins. Set `ANDROID_HOME` to your SDK directory.
+- Python 3.10+ for packaging helpers; Node 22+ and npm for the desktop launcher.
 
-## Local checks
-
-From `core/`:
+## Checks
 
 ```bash
-cargo fmt --all
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+python3 tooling/scripts/version.py
+python3 -m unittest discover -s tooling/tests -v
+(cd core && cargo fmt --all --check && cargo clippy --locked --workspace --all-targets -- -D warnings && cargo test --locked --workspace)
+(cd core && cargo build --locked -p ffi_bridge)
+python3 tooling/scripts/smoke_core.py
+(cd packages/npm && npm ci && npm test && npm pack --dry-run)
+(cd apps/flutter && flutter pub get --enforce-lockfile && dart format --output=none --set-exit-if-changed lib test integration_test && flutter analyze && flutter test)
 ```
 
-For the Apple shell, build the Rust FFI XCFramework first, then run Swift tests and verify the Xcode project builds:
+The native smoke test starts a loopback fixture server and uses a temporary database. It exercises subscription, colliding feed GUIDs, search, note changes, content retention, and durable refresh failure. Flutter's FFI test also holds a network response open while making a database request to catch UI-worker serialization regressions. Set `INFOMATRIX_FFI_LIB_PATH` for a library outside the default debug output path.
+
+For Apple:
 
 ```bash
 tooling/scripts/build_apple_xcframework.sh
-cd apps/apple
-swift test --disable-sandbox
-
-# Optional: also verify the generated Xcode project compiles
-cd XcodeGen
-xcodegen generate
-xcodebuild build -project InfoMatrix.xcodeproj -scheme InfoMatrix-macOS -destination 'platform=macOS' CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO
+(cd apps/apple && swift test --disable-sandbox)
+INFOMATRIX_APPLE_CORE_READY=1 tooling/scripts/package_macos_release.sh
+INFOMATRIX_APPLE_CORE_READY=1 tooling/scripts/package_ios_release.sh
 ```
 
-For the Homebrew cask:
+Use `INFOMATRIX_APPLE_CORE_READY=1` only after building the XCFramework from the same source revision. Rebuild it whenever Rust changes. Shared packaging output directories are not safe for concurrent packaging invocations.
 
-```bash
-brew style Casks/infomatrix.rb
-brew tap-new infomatrix/ci
-mkdir -p "$(brew --repo infomatrix/ci)/Casks"
-cp Casks/infomatrix.rb "$(brew --repo infomatrix/ci)/Casks/infomatrix.rb"
-brew audit --cask --strict infomatrix/ci/infomatrix
-brew audit --cask --strict infomatrix/ci/infomatrix --online
-brew install --cask infomatrix/ci/infomatrix
-```
+For an end-to-end local gate, run `tooling/scripts/release_check.sh`. Only supported host checks run; the script does not publish anything. Use [release instructions](docs/release.md) for full platform packages.
 
-For the npm package:
+## Evidence and review
 
-```bash
-cd packages/npm
-npm ci
-npm test
-npm pack
-```
+Add focused tests for meaningful behavior, not implementation mirrors. Show a screenshot from the actual app when a visual change needs review. Use fixture content and an isolated database. State separately what was compiled, launched, signed, notarized and published.
 
-For the Flutter shell (requires a network connection to resolve pub packages):
-
-```bash
-cd apps/flutter
-flutter analyze
-flutter test
-```
-
-## Product constraints
-
-- Local-first by default.
-- No telemetry/analytics by default.
-- No cloud dependency required for MVP functionality.
-- Treat feed/article content as untrusted input.
-
-For full project conventions, see `AGENTS.md`.
+Update `VERSION`, then run `python3 tooling/scripts/version.py --write` to align all package versions. Commit lockfile changes with dependency updates. Run `actionlint .github/workflows/*.yml` and `shellcheck tooling/scripts/*.sh` when changing automation. Online Homebrew audit needs `HOMEBREW_GITHUB_API_TOKEN` in CI to avoid anonymous GitHub API limits.

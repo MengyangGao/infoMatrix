@@ -36,5 +36,5 @@ pub(crate) async fn health() -> Json<HealthResponse> {
 }
 
 pub(crate) async fn meta() -> Json<MetaResponse> {
-    Json(MetaResponse { api_version: 2, app_version: env!("CARGO_PKG_VERSION") })
+    Json(MetaResponse { api_version: 3, app_version: env!("CARGO_PKG_VERSION") })
 }

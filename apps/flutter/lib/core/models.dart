@@ -626,15 +626,18 @@ class RefreshDueResult {
   const RefreshDueResult({
     required this.refreshedCount,
     required this.totalItemCount,
+    this.failedCount = 0,
   });
 
   final int refreshedCount;
   final int totalItemCount;
+  final int failedCount;
 
   factory RefreshDueResult.fromJson(Map<String, dynamic> json) {
     return RefreshDueResult(
       refreshedCount: (json['refreshed_count'] as num?)?.toInt() ?? 0,
       totalItemCount: (json['total_item_count'] as num?)?.toInt() ?? 0,
+      failedCount: (json['failed_count'] as num?)?.toInt() ?? 0,
     );
   }
 }

@@ -9,7 +9,7 @@ pub fn canonical_identity_key(item: &NormalizedItem) -> String {
         return normalize_url(url);
     }
     if let Some(external_id) = item.external_item_id.as_ref() {
-        return format!("external:{external_id}");
+        return format!("external:{}:{external_id}", item.source_feed_id);
     }
     format!("raw:{}", item.raw_hash)
 }

@@ -1,5 +1,7 @@
 # API Contracts (Internal)
 
+The current C ABI metadata reports API version 3. Native JSON buffers must be freed with `infomatrix_core_free_string`; both shells do so in the same worker/task that performs the call. `ffi_bridge` catches unwind panics and returns the ordinary error envelope.
+
 ## Shared Core Façade
 
 The `app_core` crate is the canonical orchestration layer for the most common UI-shell actions:
@@ -84,6 +86,8 @@ Endpoints:
   - input: `{ "event_ids": ["event-id"] }`
   - output: `{ "acknowledged": <count> }`
 
+Replay is exposed at `POST /api/v1/sync/events/apply`. Events apply transactionally with receipts and deterministic domain versions; see [sync semantics](sync.md).
+
 ## Background Refresh Contract (Current Local API)
 
 Endpoints:
@@ -91,7 +95,7 @@ Endpoints:
 - `GET /api/v1/feeds/due?limit=N`
   - output: list of feeds with `id`, `title`, `feed_url`, `next_scheduled_fetch_at`, `failure_count`, `health_state`
 - `POST /api/v1/refresh/due?limit=N`
-  - output: `{ "refreshed_count": <count>, "total_item_count": <count>, "results": [...] }`
+  - output: `{ "refreshed_count": <count>, "failed_count": <count>, "total_item_count": <count>, "results": [...] }`
 - `POST /api/v1/refresh/{feed_id}`
   - output: per-feed refresh result with `feed_id`, `status`, `fetched_http_status`, and `item_count`
 
@@ -181,6 +185,10 @@ Endpoints:
   - output: created entry detail
 - `GET /api/v1/entries/{entry_id}`
   - output: unified entry detail
+- `PATCH /api/v1/entries/{entry_id}`
+  - update a note with `title` and `content_text`; non-note edits are rejected
+- `DELETE /api/v1/entries/{entry_id}`
+  - delete an entry and append its sync event
 - `PATCH /api/v1/entries/{entry_id}/state`
   - input: item state patch (`is_read`, `is_starred`, `is_saved_for_later`, `is_archived`)
 - `POST /api/v1/entries/{entry_id}/fulltext`

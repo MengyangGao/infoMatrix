@@ -10,6 +10,14 @@ class ReaderBackendException implements Exception {
 }
 
 abstract class ReaderBackend {
+  Future<void> close() async {}
+
+  Future<ItemModel> updateNote(
+          String itemId, String title, String contentText) async =>
+      throw ReaderBackendException('Note editing is unavailable');
+  Future<void> deleteEntry(String itemId) async =>
+      throw ReaderBackendException('Entry deletion is unavailable');
+
   Future<CoreHealth> health();
 
   Future<String> defaultDbPath();

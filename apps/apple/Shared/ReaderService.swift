@@ -27,6 +27,8 @@ public protocol ReaderService: Sendable {
         contentHTML: String?,
         contentText: String?
     ) async throws -> ArticleDetail
+    func updateNote(itemID: String, title: String, contentText: String) async throws -> ArticleDetail
+    func deleteEntry(itemID: String) async throws
     func fetchFullText(itemID: String) async throws -> ArticleDetail
     func importOPML(opmlXML: String) async throws -> OPMLImportResult
     func exportOPML() async throws -> OPMLExportResult
@@ -73,6 +75,19 @@ public struct HTTPReaderService: ReaderService {
     public init(baseURL: URL, session: URLSession = .shared) {
         self.baseURL = baseURL
         self.session = session
+    }
+
+    public func updateNote(itemID: String, title: String, contentText: String) async throws -> ArticleDetail {
+        var request = URLRequest(url: baseURL.appending(path: "/api/v1/entries/\(itemID)"))
+        request.httpMethod = "PATCH"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["title": title, "content_text": contentText])
+        return try await decode(request)
+    }
+    public func deleteEntry(itemID: String) async throws {
+        var request = URLRequest(url: baseURL.appending(path: "/api/v1/entries/\(itemID)"))
+        request.httpMethod = "DELETE"
+        _ = try await requestRaw(request)
     }
 
     public func listFeeds() async throws -> [Feed] {
@@ -584,4 +599,10 @@ public struct HTTPReaderService: ReaderService {
         }
         return data
     }
+}
+
+// Test and alternate service implementations may explicitly report unavailable editing.
+extension ReaderService {
+    public func updateNote(itemID: String, title: String, contentText: String) async throws -> ArticleDetail { throw URLError(.unsupportedURL) }
+    public func deleteEntry(itemID: String) async throws { throw URLError(.unsupportedURL) }
 }

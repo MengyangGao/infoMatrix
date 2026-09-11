@@ -1,61 +1,21 @@
 #!/usr/bin/env bash
-set -euo pipefail
-
+set -Eeuo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-CORE_DIR="${ROOT_DIR}/core"
-APPLE_DIR="${ROOT_DIR}/apps/apple"
-FLUTTER_DIR="${ROOT_DIR}/apps/flutter"
-APPLE_PROJECT="${APPLE_DIR}/XcodeGen/InfoMatrix.xcodeproj"
-DERIVED_DATA="${ROOT_DIR}/.derivedData/release-check"
-
-mkdir -p "${DERIVED_DATA}"
-
-step() {
-  echo
-  echo "==> $*"
-}
-
-step "Rust format check"
-(cd "${CORE_DIR}" && cargo fmt --all --check)
-
-step "Rust clippy"
-(cd "${CORE_DIR}" && cargo clippy --workspace --all-targets -- -D warnings)
-
-step "Rust tests"
-(cd "${CORE_DIR}" && cargo test --workspace)
-
-step "Build Apple XCFramework"
-"${ROOT_DIR}/tooling/scripts/build_apple_xcframework.sh"
-
-step "Apple Swift package tests"
-(cd "${APPLE_DIR}" && swift test --disable-sandbox)
-
-step "Apple macOS Xcode build"
-xcodebuild \
-  -project "${APPLE_PROJECT}" \
-  -scheme InfoMatrix-macOS \
-  -configuration Release \
-  -destination "platform=macOS" \
-  -derivedDataPath "${DERIVED_DATA}" \
-  build
-
-step "Apple iOS Xcode build"
-xcodebuild \
-  -project "${APPLE_PROJECT}" \
-  -scheme InfoMatrix-iOS \
-  -configuration Release \
-  -sdk iphonesimulator \
-  -derivedDataPath "${DERIVED_DATA}" \
-  build
-
-step "Flutter tests"
-(cd "${FLUTTER_DIR}" && flutter test)
-
-step "Flutter macOS build"
-(cd "${FLUTTER_DIR}" && flutter build macos)
-
-step "Flutter iOS simulator build"
-(cd "${FLUTTER_DIR}" && flutter build ios --simulator)
-
-echo
-echo "Release check completed."
+cd "$ROOT_DIR"
+python3 tooling/scripts/version.py
+python3 -m unittest discover -s tooling/tests -v
+(cd core && cargo fmt --all --check && cargo clippy --locked --workspace --all-targets -- -D warnings && cargo test --locked --workspace)
+(cd packages/npm && npm ci && npm test && npm pack --dry-run)
+tooling/scripts/build_flutter_ffi.sh
+case "$(uname -s)" in Darwin) library=libffi_bridge.dylib ;; Linux) library=libffi_bridge.so ;; MINGW*|MSYS*) library=ffi_bridge.dll ;; *) exit 2 ;; esac
+export INFOMATRIX_FFI_LIB_PATH="$ROOT_DIR/core/target/debug/$library"
+python3 tooling/scripts/smoke_core.py --library "$INFOMATRIX_FFI_LIB_PATH"
+(cd apps/flutter && flutter pub get --enforce-lockfile && dart format --output=none --set-exit-if-changed lib test integration_test && flutter analyze && flutter test)
+if [[ "$(uname -s)" == Darwin ]]; then
+  tooling/scripts/build_apple_xcframework.sh
+  (cd apps/apple && swift test --disable-sandbox)
+  export INFOMATRIX_APPLE_CORE_READY=1
+  tooling/scripts/package_macos_release.sh
+  tooling/scripts/package_ios_release.sh
+fi
+echo "Available-host release checks passed. Other desktop targets require their native CI runners."

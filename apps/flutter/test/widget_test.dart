@@ -5,7 +5,7 @@ import 'package:infomatrix_shell/core/reader_backend.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-class _FakeBackend implements ReaderBackend {
+class _FakeBackend extends ReaderBackend {
   @override
   Future<ItemModel> createEntry({
     String? id,
@@ -586,7 +586,7 @@ void main() {
     expect(find.text('分类'), findsOneWidget);
     expect(find.text('Tech'), findsWidgets);
     expect(find.textContaining('1 条内容'), findsWidgets);
-    expect(find.textContaining('Core ok'), findsOneWidget);
+    expect(find.textContaining('资料已就绪'), findsOneWidget);
     expect(find.text('智能订阅'), findsOneWidget);
     expect(find.text('刷新'), findsOneWidget);
   });
