@@ -29,15 +29,15 @@ No AI service, hosted database, or telemetry is required. Background refresh run
 
 ## Status and downloads
 
-This branch prepares **0.2.0**; it has not been published. Existing downloads remain on [GitHub Releases](https://github.com/MengyangGao/infomatrix/releases). Existing Homebrew/npm versions may therefore differ from this source tree.
+The source on `main` prepares **0.2.0**; no 0.2.0 release has been published. Existing downloads remain on [GitHub Releases](https://github.com/MengyangGao/infomatrix/releases). Existing Homebrew/npm versions may therefore differ from this source tree.
 
 | Target | App shell / package | Validation for this revision |
 | --- | --- | --- |
 | macOS 14+ | SwiftUI, universal ZIP + DMG | Built, ad-hoc signature verified, launched and exercised |
 | iOS 17+ | SwiftUI, simulator ZIP; optional signed IPA | Built and exercised in iOS 26.3 simulator |
 | Android API 24+ | Flutter, APK + AAB | Built, launched; native persistence test passed on API 36 |
-| Windows x64 | Flutter, portable ZIP; optional MSIX | Build and FFI checks configured in CI; not run on this Mac |
-| Linux x64 | Flutter, Ubuntu 24.04 DEB + tar.gz | Build and FFI checks configured in CI; not run on this Mac |
+| Windows x64 | Flutter, portable ZIP; optional MSIX | Build, real FFI tests and packaging passed in GitHub Actions |
+| Linux x64 | Flutter, Ubuntu 24.04 DEB + tar.gz | Build, real FFI tests and packaging passed in GitHub Actions |
 
 Preview packages are explicitly marked as unsigned, ad-hoc, or development-signed in their manifests. A simulator ZIP is not an iPhone installer. Store distribution and macOS notarization require the owner's signing setup.
 

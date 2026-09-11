@@ -43,17 +43,23 @@ The skipped Swift test is an opt-in external-feed smoke. Local native integratio
 - **macOS:** built a universal app, ZIP and DMG; ad-hoc signature integrity passed. Launched the packaged app with an isolated library, selected entries, edited/saved a note and searched Chinese text. Gatekeeper rejection for an unnotarized ad-hoc package is expected and is not reported as notarization success.
 - **iOS:** built the simulator package, installed and launched it on iOS 26.3. Verified full-screen layout, list/detail navigation, wrapped titles and note editor controls. Screenshots come from that simulator.
 - **Android:** built release APK and AAB with all three JNI ABIs. APK signature and 16 KiB ZIP alignment passed. The release app cold-launched on API 36; a separate device test verified the real native persistence path. These are development-signed packages.
-- **Windows/Linux:** scripts, artifact contracts and native CI jobs are prepared. This Mac did not execute those platform builds; the updated remote jobs have not run because the branch remains local.
+- **Windows/Linux:** native GitHub Actions builds, Flutter analysis/tests (including the real FFI bridge) and ZIP/DEB/tar.gz packaging passed. This Mac did not run Windows/Linux GUI or clean-machine installation checks.
 
 Test libraries contain synthetic loopback feeds and personal-demo notes, not private user data. Screenshots are real app captures. Generated binaries stay in ignored `dist/releases`; each package directory includes hashes and source/signing metadata.
 
 ## Remaining work and honest limits
 
-1. Run the new Windows/Linux jobs and clean-machine install checks after the owner chooses to push. A locally linted workflow is not a green GitHub run.
+1. Perform Windows/Linux GUI and clean-machine install checks. Native CI builds, FFI tests and packaging now pass; those are distinct from exercising the installed GUI.
 2. Validate Developer ID/notarization, iOS device provisioning/iCloud containers, Android release keys, and optional MSIX/store distribution. No account credentials or publishing were used here.
 3. Exercise CloudKit across real accounts/devices and offline histories. Conflict handling is coarse last-write-wins; clock skew and simultaneous note edits remain limits. Full journal downloads and retained receipt/event history need compaction/change-token work at scale.
 4. Add native Flutter notifications and a non-Apple sync adapter only if product needs justify them. Mobile background work remains OS-limited.
 5. Profile large libraries; CJK fallback scans, growing audit tables and large shell view/storage files remain maintenance debt. SQLite is not encrypted, and OPML is not a complete library backup.
 6. Follow upstream removal of the unmaintained `fxhash` dependency. Advisory scans are time-bounded evidence, not a security guarantee.
 
-No push, public release, npm publish or Homebrew mutation was performed. The existing cask still refers to the previously published release.
+## Published code and remote validation
+
+The modernization was pushed to `main` with the owner's authorization. [The complete CI run](https://github.com/MengyangGao/infoMatrix/actions/runs/34632686162) passed all seven jobs: contracts/npm, Rust, Apple macOS/iOS packaging, Android APK/AAB packaging, Linux, Windows and Homebrew audit.
+
+The first remote run found that a new Homebrew tap did not contain a `Casks` directory. The workflow now creates it before copying the cask, and the online audit passed. Native platform builds and real FFI tests passed on Windows and Linux as well as the locally tested targets.
+
+The recorded passing application/CI revision is `c5ee2b3`; a subsequent documentation-only commit records these results without changing application source. No public release, npm publish, signed store submission or cask version update was performed. The existing cask still refers to the previously published release.

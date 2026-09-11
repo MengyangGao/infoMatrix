@@ -97,12 +97,26 @@
     }
   },
   "not_validated": [
-    "new remote CI/release workflow execution",
+    "release draft and publication workflow execution",
     "Apple notarization or device provisioning",
     "live multi-device CloudKit",
     "Windows/Linux clean-machine install",
     "Play Store/App Store/MSIX publication",
     "large-library latency/scale"
   ],
-  "publication": "No push, tag, release, npm publish or Homebrew update performed"
+  "publication": "Source pushed to main; no tag, release, npm publication or cask version update.",
+  "remote_ci": {
+    "revision": "c5ee2b30adc861fe0ac9492120c4a27d03bfff1a",
+    "url": "https://github.com/MengyangGao/infoMatrix/actions/runs/34632686162",
+    "conclusion": "success",
+    "jobs": 7,
+    "platform_builds": [
+      "macOS",
+      "iOS simulator",
+      "Windows x64",
+      "Linux x64",
+      "Android"
+    ],
+    "note": "Includes real FFI tests and packaging; no store or signed distribution validation."
+  }
 }

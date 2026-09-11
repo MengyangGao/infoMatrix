@@ -61,4 +61,4 @@ The CLI downloads on first launch, not during npm installation. It verifies SHA2
 
 ## Before publishing
 
-Review the draft's manifests and actual app behavior on each target. Verify macOS notarization, iOS provisioning, Android release key and any Windows signing separately. Check clean-machine installs, migration of a backup copy, and permission/account flows. The current branch has not run its new remote workflow; [the report](modernization.md) distinguishes local evidence from pending work.
+Review the draft's manifests and actual app behavior on each target. Verify macOS notarization, iOS provisioning, Android release key and any Windows signing separately. Check clean-machine installs, migration of a backup copy, and permission/account flows. The cross-platform CI workflow has passed. Draft release creation, signing and package publication still require separate validation; [the report](modernization.md) records these boundaries.
