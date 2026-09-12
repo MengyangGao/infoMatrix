@@ -193,6 +193,14 @@ public actor NativeReaderService: ReaderService {
         return try await callFFI(infomatrix_core_export_opml_json)
     }
 
+    public func exportLibraryBackup() async throws -> LibraryBackupExport {
+        try await callFFI(infomatrix_core_export_backup_json)
+    }
+
+    public func restoreLibraryBackup(archiveJSON: String) async throws -> LibraryBackupSummary {
+        try await callFFI(infomatrix_core_restore_backup_json, payload: ["archive_json": archiveJSON])
+    }
+
     public func refreshDueFeeds(limit: Int) async throws -> RefreshDueResult {
         return try await callFFI(infomatrix_core_refresh_due_json, payload: ["limit": limit])
     }

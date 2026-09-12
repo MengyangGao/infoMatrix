@@ -2,10 +2,24 @@ import 'package:infomatrix_shell/app.dart';
 import 'package:infomatrix_shell/core/models.dart';
 import 'package:infomatrix_shell/core/reader_presentation.dart';
 import 'package:infomatrix_shell/core/reader_backend.dart';
+import 'package:infomatrix_shell/core/library_backup_files.dart';
+import 'package:infomatrix_shell/ui/reader_shell_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _FakeBackend extends ReaderBackend {
+  int backupRestores = 0;
+  @override
+  Future<String> exportLibraryBackup() async => 'portable-fixture';
+  @override
+  Future<LibraryBackupSummary> restoreLibraryBackup(String archive) async {
+    backupRestores++;
+    if (archive != 'portable-fixture') {
+      throw ReaderBackendException('invalid backup');
+    }
+    return const LibraryBackupSummary(feeds: 1, entries: 2, groups: 0);
+  }
+
   @override
   Future<ItemModel> createEntry({
     String? id,
@@ -571,6 +585,37 @@ class _BookmarkFullTextFailureBackend extends _NoFeedBackend {
 }
 
 void main() {
+  testWidgets(
+      'backup dialog saves a file and restores only after a file is selected',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1600, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final backend = _FakeBackend();
+    final files = _MemoryBackupFiles();
+    await tester.pumpWidget(MaterialApp(
+        home: ReaderShellPage(backend: backend, backupFiles: files)));
+    await tester.pumpAndSettle();
+    Future<void> choose(String action) async {
+      await tester.tap(find.byTooltip('更多操作'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('资料库备份与恢复…'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('全新的空资料库'), findsOneWidget);
+      await tester.tap(find.text(action));
+      await tester.pumpAndSettle();
+    }
+
+    await choose('导出备份');
+    expect(files.saved, 'portable-fixture');
+    expect(find.textContaining('资料库备份已保存'), findsOneWidget);
+    await choose('从备份恢复');
+    expect(backend.backupRestores, 0); // canceled native picker
+    files.selected = 'portable-fixture';
+    await choose('从备份恢复');
+    expect(backend.backupRestores, 1);
+    expect(find.textContaining('已恢复 2 条内容'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
   testWidgets('renders shell with fake backend', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1600, 1200));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -744,4 +789,16 @@ void main() {
     expect(state.detailPane?.metadata, contains('feed'));
     expect(state.syncStatusLine, contains('待同步'));
   });
+}
+
+class _MemoryBackupFiles implements LibraryBackupFiles {
+  String? selected;
+  String? saved;
+  @override
+  Future<String?> pick() async => selected;
+  @override
+  Future<bool> save(String archive) async {
+    saved = archive;
+    return true;
+  }
 }

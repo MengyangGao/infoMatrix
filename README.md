@@ -21,6 +21,7 @@ Screenshots are captured from the running apps with local demo content. They are
 - **Follow feeds:** direct subscription, website discovery with candidate selection, groups, and OPML import/export.
 - **Read and organize:** unread, starred, later, archive, and feed scopes; SQLite FTS5 search with a Chinese/Japanese/Korean substring fallback.
 - **Keep useful material:** saved webpages, explicit full-text capture, and editable notes. Captured full text survives later feed refreshes.
+- **Carry your library:** versioned local JSON backups include subscriptions, notes, captured text, reading states, settings and sync records. Restore atomically into an empty library.
 - **Stay responsive:** Swift calls run off the main actor; Flutter uses separate persistent workers for database and network requests.
 - **Inspect failures:** bounded HTTP bodies, conditional refresh, persisted failure/backoff state, and notification audit records.
 - **Keep local ownership:** SQLite storage, transactional state changes, and a replayable sync journal. Apple CloudKit is optional and still needs live account/provisioning validation.
@@ -29,15 +30,15 @@ No AI service, hosted database, or telemetry is required. Background refresh run
 
 ## Status and downloads
 
-The source on `main` prepares **0.2.0**; no 0.2.0 release has been published. Existing downloads remain on [GitHub Releases](https://github.com/MengyangGao/infomatrix/releases). Existing Homebrew/npm versions may therefore differ from this source tree.
+The source on `main` prepares **0.3.0**; no 0.3.0 release has been published. Existing downloads remain on [GitHub Releases](https://github.com/MengyangGao/infomatrix/releases). Existing Homebrew/npm versions may therefore differ from this source tree.
 
-| Target | App shell / package | Validation for this revision |
+| Target | App shell / package | Validation coverage |
 | --- | --- | --- |
 | macOS 14+ | SwiftUI, universal ZIP + DMG | Built, ad-hoc signature verified, launched and exercised |
 | iOS 17+ | SwiftUI, simulator ZIP; optional signed IPA | Built and exercised in iOS 26.3 simulator |
 | Android API 24+ | Flutter, APK + AAB | Built, launched; native persistence test passed on API 36 |
-| Windows x64 | Flutter, portable ZIP; optional MSIX | Build, real FFI tests and packaging passed in GitHub Actions |
-| Linux x64 | Flutter, Ubuntu 24.04 DEB + tar.gz | Build, real FFI tests and packaging passed in GitHub Actions |
+| Windows x64 | Flutter, portable ZIP; optional MSIX | Build, real FFI tests and packaging run in GitHub Actions |
+| Linux x64 | Flutter, Ubuntu 24.04 DEB + tar.gz | Build, real FFI tests and packaging run in GitHub Actions |
 
 Preview packages are explicitly marked as unsigned, ad-hoc, or development-signed in their manifests. A simulator ZIP is not an iPhone installer. Store distribution and macOS notarization require the owner's signing setup.
 
@@ -86,6 +87,21 @@ INFOMATRIX_DB_PATH=/tmp/infomatrix-demo.sqlite dist/InfoMatrix.app/Contents/MacO
 ```
 
 This serves deterministic feeds and pages on loopback and creates a separate library. Keep the server running to exercise discovery, refresh and full-text capture. Normal app data uses the platform application data directory; see [storage](docs/data-model.md).
+
+## Back up your library
+
+Choose **资料库备份与恢复…** from the reader's more menu. Native file dialogs let you
+save a JSON backup or select one to restore. OPML remains available for subscription-only
+interchange; a library backup also preserves saved content and reading state.
+
+Restoration requires a **new, empty local library**, including settings and sync history.
+Existing data is never overwritten or merged. Validation, inserts and search-index rebuilding
+form one transaction. Corrupt, mismatched-version or invalid archives fail without partial
+restoration. The portable format is limited to 64 MiB / 200,000 table rows and excludes
+device caches, pending notifications and fetch logs. Backups are unencrypted local files.
+See [backup format and guarantees](docs/data-model.md#portable-library-backups).
+
+<img src="docs/assets/library-backup.png" width="420" alt="Native InfoMatrix library backup and restore controls">
 
 ## Architecture
 

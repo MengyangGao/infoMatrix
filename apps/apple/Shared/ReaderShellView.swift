@@ -43,6 +43,7 @@ public struct ReaderShellView: View {
     @State private var editGroupID: String = ""
     @State private var newGroupName: String = ""
     @State private var isImportingOPML = false
+    @State private var isShowingLibraryBackup = false
     @State private var isExportingOPML = false
     @State private var opmlExportDocument: OPMLTextDocument?
     @State private var activeComposer: EntryComposerKind?
@@ -224,6 +225,7 @@ public struct ReaderShellView: View {
         ) { result in
             handleOPMLImport(result)
         }
+        .sheet(isPresented: $isShowingLibraryBackup) { LibraryBackupSheet(state: state) }
         .fileExporter(
             isPresented: $isExportingOPML,
             document: opmlExportDocument,
@@ -434,6 +436,13 @@ public struct ReaderShellView: View {
                     }
                     Button("导出 OPML…") {
                         Task { await prepareOPMLExport() }
+                    }
+                    if state.supportsLibraryBackup {
+                        Divider()
+                        Button("资料库备份与恢复…", systemImage: "externaldrive") {
+                            isShowingLibraryBackup = true
+                        }
+                        .disabled(state.isLoading)
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")

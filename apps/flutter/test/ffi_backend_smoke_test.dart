@@ -54,6 +54,22 @@ void main() {
       expect(edited.isStarred, isTrue);
       expect(edited.contentText, '保留换行\n  indentation');
       expect((await backend.listAllItems(searchQuery: '换行')).length, 1);
+      final backup = await backend.exportLibraryBackup();
+      final restored = FfiReaderBackend(
+          dbPath: '${directory.path}/restored.sqlite',
+          explicitLibPath: libraryPath());
+      try {
+        expect((await restored.restoreLibraryBackup(backup)).entries, 1);
+        final copied = (await restored.listAllItems(searchQuery: '换行')).single;
+        expect(copied.isStarred, isTrue);
+        expect((await restored.itemDetail(copied.id)).contentText,
+            '保留换行\n  indentation');
+        await expectLater(
+            restored.restoreLibraryBackup(backup), throwsA(isA<Exception>()));
+        expect(await restored.listAllItems(), hasLength(1));
+      } finally {
+        await restored.close();
+      }
       await backend.deleteEntry(note.id);
       expect(await backend.listAllItems(kind: 'note'), isEmpty);
       ticks = 0;

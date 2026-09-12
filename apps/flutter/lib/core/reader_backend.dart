@@ -10,6 +10,10 @@ class ReaderBackendException implements Exception {
 }
 
 abstract class ReaderBackend {
+  Future<String> exportLibraryBackup() async =>
+      throw ReaderBackendException('此后端不支持本地资料库备份');
+  Future<LibraryBackupSummary> restoreLibraryBackup(String archive) async =>
+      throw ReaderBackendException('此后端不支持本地资料库恢复');
   Future<void> close() async {}
 
   Future<ItemModel> updateNote(

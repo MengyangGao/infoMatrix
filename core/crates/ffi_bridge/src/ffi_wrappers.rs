@@ -1,6 +1,6 @@
 use std::ffi::c_char;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::TOKIO_RUNTIME;
 use crate::entries::{
@@ -36,7 +36,43 @@ struct HealthOutput {
 /// Return core metadata and API version.
 #[unsafe(no_mangle)]
 pub extern "C" fn infomatrix_core_meta_json() -> *mut c_char {
-    respond_ok(MetaOutput { api_version: 3, app_version: env!("CARGO_PKG_VERSION") })
+    respond_ok(MetaOutput { api_version: 4, app_version: env!("CARGO_PKG_VERSION") })
+}
+
+/// Export a consistent portable JSON snapshot of the local library.
+///
+/// # Safety
+/// `input` must be a valid, null-terminated C string for the duration of this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn infomatrix_core_export_backup_json(input: *const c_char) -> *mut c_char {
+    match with_input::<DbInput, _>(input, |payload| {
+        let archive =
+            open_storage(&payload.db_path)?.export_library_backup().map_err(|e| e.to_string())?;
+        Ok(serde_json::json!({"archive_json": archive}))
+    }) {
+        Ok(ptr) | Err(ptr) => ptr,
+    }
+}
+
+#[derive(Deserialize)]
+struct RestoreBackupInput {
+    db_path: Option<String>,
+    archive_json: String,
+}
+
+/// Restore a verified portable snapshot into an empty local library, atomically.
+///
+/// # Safety
+/// `input` must be a valid, null-terminated C string for the duration of this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn infomatrix_core_restore_backup_json(input: *const c_char) -> *mut c_char {
+    match with_input::<RestoreBackupInput, _>(input, |payload| {
+        open_storage(&payload.db_path)?
+            .restore_library_backup(&payload.archive_json)
+            .map_err(|e| e.to_string())
+    }) {
+        Ok(ptr) | Err(ptr) => ptr,
+    }
 }
 
 /// Return core health status.

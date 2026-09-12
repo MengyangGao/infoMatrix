@@ -1,6 +1,9 @@
 import Foundation
 
 public protocol ReaderService: Sendable {
+    var supportsLibraryBackup: Bool { get }
+    func exportLibraryBackup() async throws -> LibraryBackupExport
+    func restoreLibraryBackup(archiveJSON: String) async throws -> LibraryBackupSummary
     func listFeeds() async throws -> [Feed]
     func listItems(feedID: String, limit: Int, searchQuery: String?) async throws -> [ArticleItem]
     func listAllItems(

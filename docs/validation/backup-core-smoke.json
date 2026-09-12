@@ -1,0 +1,14 @@
+{
+  "core": {
+    "api_version": 4,
+    "app_version": "0.3.0"
+  },
+  "checks": [
+    "note create/edit/search/star/delete through the real C ABI",
+    "equal GUIDs in different subscriptions remain separate",
+    "HTTP 304 and cached full text retention",
+    "one failed feed is recorded and does not abort the due batch",
+    "portable backup preserves subscriptions/full text/search and rejects overwriting an existing library"
+  ],
+  "fixture_scope": "isolated SQLite and loopback HTTP only"
+}

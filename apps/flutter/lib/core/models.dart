@@ -698,3 +698,17 @@ class OpmlExportResult {
     );
   }
 }
+
+class LibraryBackupSummary {
+  const LibraryBackupSummary(
+      {required this.feeds, required this.entries, required this.groups});
+  final int feeds;
+  final int entries;
+  final int groups;
+  factory LibraryBackupSummary.fromJson(Map<String, dynamic> data) =>
+      LibraryBackupSummary(
+        feeds: data['feeds'] as int,
+        entries: data['entries'] as int,
+        groups: data['groups'] as int,
+      );
+}

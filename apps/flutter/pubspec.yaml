@@ -1,7 +1,7 @@
 name: infomatrix_shell
 description: InfoMatrix Flutter shell
 publish_to: "none"
-version: 0.2.0+2000
+version: 0.3.0+3000
 
 environment:
   sdk: ">=3.5.0 <4.0.0"
@@ -11,6 +11,7 @@ dependencies:
     sdk: flutter
   ffi: ^2.2.0
   path_provider: ^2.1.6
+  file_picker: ^12.3.0
 
 dev_dependencies:
   integration_test:
@@ -24,7 +25,7 @@ msix_config:
   display_name: InfoMatrix
   publisher_display_name: InfoMatrix
   identity_name: com.infomatrix.reader.windows
-  msix_version: 0.2.0.0
+  msix_version: 0.3.0.0
   logo_path: assets/brandmark.png
   build_windows: false
   install_certificate: false

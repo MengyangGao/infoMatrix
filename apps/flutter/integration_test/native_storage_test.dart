@@ -37,6 +37,20 @@ void main() {
       final rows = await backend.listAllItems(searchQuery: '笔记');
       expect(rows.single.title, 'Edited on device');
       expect(rows.single.isStarred, isTrue);
+      final backup = await backend.exportLibraryBackup();
+      final restored =
+          FfiReaderBackend(dbPath: '${directory.path}/restored.sqlite');
+      try {
+        expect((await restored.restoreLibraryBackup(backup)).entries, 1);
+        final copied = (await restored.listAllItems(searchQuery: '笔记')).single;
+        expect(copied.isStarred, isTrue);
+        expect((await restored.itemDetail(copied.id)).contentText, '离线笔记\n第二行');
+        await expectLater(
+            restored.restoreLibraryBackup(backup), throwsA(anything));
+        expect(await restored.listAllItems(), hasLength(1));
+      } finally {
+        await restored.close();
+      }
       await backend.deleteEntry(note.id);
       expect(await backend.listAllItems(), isEmpty);
     } finally {

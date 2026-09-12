@@ -1,0 +1,17 @@
+{
+  "version": "0.3.0",
+  "rust_tests_passed": 122,
+  "swift_tests_passed": 34,
+  "swift_tests_skipped": 1,
+  "flutter_tests_passed": 14,
+  "android_native_integration_tests_passed": 1,
+  "npm_tests_passed": 12,
+  "packaging_contract_tests_passed": 5,
+  "validation": {
+    "macos": "universal ad-hoc ZIP/DMG built; native backup file exported and existing-library restore rejected through UI",
+    "ios": "simulator package built; no live CloudKit or physical-device signing validation",
+    "android": "three ABIs, preview APK/AAB, signature/alignment checks; native backup restore and overwrite rejection passed on API 36 emulator",
+    "windows_linux": "Not executed locally; the current-revision GitHub Actions run validates build, real FFI and packaging."
+  },
+  "backup_scope": "64 MiB / 200000 rows; fresh empty library only; no encryption or merge"
+}

@@ -272,6 +272,41 @@ public final class AppState: ObservableObject {
         }
     }
 
+    public var supportsLibraryBackup: Bool { service.supportsLibraryBackup }
+
+    public func exportLibraryBackup() async -> String? {
+        beginLoading()
+        defer { endLoading() }
+        do {
+            let result = try await service.exportLibraryBackup()
+            errorMessage = nil
+            return result.archiveJSON
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
+    }
+
+    @discardableResult
+    public func restoreLibraryBackup(archiveJSON: String) async -> Bool {
+        beginLoading()
+        defer { endLoading() }
+        do {
+            let result = try await service.restoreLibraryBackup(archiveJSON: archiveJSON)
+            selectedItemID = nil
+            selectedItemDetail = nil
+            selectedFeedID = AppState.allItemsSelectionID
+            searchQuery = ""
+            await reloadFeeds()
+            statusMessage = "已恢复 \(result.entries) 条内容、\(result.feeds) 个订阅和 \(result.groups) 个分组"
+            errorMessage = nil
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
     @discardableResult
     public func refreshDueFeeds(limit: Int = 20) async -> Bool {
         beginLoading()

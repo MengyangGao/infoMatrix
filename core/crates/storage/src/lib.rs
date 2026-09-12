@@ -1,6 +1,7 @@
 //! SQLite storage and persistence APIs.
 
 use chrono::{DateTime, Utc};
+pub mod backup;
 mod sync_replay;
 use models::{
     DigestPolicy, EntryKind, EntrySource, EntrySourceKind, FeedHealthState, FeedType,

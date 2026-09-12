@@ -1,6 +1,6 @@
 # API Contracts (Internal)
 
-The current C ABI metadata reports API version 3. Native JSON buffers must be freed with `infomatrix_core_free_string`; both shells do so in the same worker/task that performs the call. `ffi_bridge` catches unwind panics and returns the ordinary error envelope.
+The current C ABI metadata reports API version 4. Native JSON buffers must be freed with `infomatrix_core_free_string`; both shells do so in the same worker/task that performs the call. `ffi_bridge` catches unwind panics and returns the ordinary error envelope.
 
 ## Shared Core Façade
 
@@ -234,3 +234,15 @@ Public health and metadata routes remain available without a token:
 
 - `GET /api/v1/health`
 - `GET /api/v1/meta`
+
+
+## Portable backup C ABI (version 4)
+
+- `infomatrix_core_export_backup_json({db_path?})` returns `{archive_json}`.
+- `infomatrix_core_restore_backup_json({db_path?, archive_json})` returns `{feeds, entries, groups}`
+  after a complete atomic restoration, or the ordinary error envelope.
+
+The archive is a versioned JSON string, not a raw database path supplied to SQL. Export/read
+transactions and restore validation live in `storage::backup`; shells only handle file dialogs
+and display outcomes. The optional HTTP debugging server retains API version 3 and does not
+expose portable backup operations. The Apple backup action is shown only for native services.

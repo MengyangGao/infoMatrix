@@ -1,6 +1,6 @@
 # Building and releasing InfoMatrix
 
-Local packaging never uploads. The GitHub workflow builds and validates a **draft**; publishing it is a separate owner action. Version 0.2.0 is currently an unpublished modernization revision.
+Local packaging never uploads. The GitHub workflow builds and validates a **draft**; publishing it is a separate owner action. Version 0.3.0 is currently an unpublished development revision with portable library backups.
 
 ## One version
 

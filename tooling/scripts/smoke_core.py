@@ -104,7 +104,7 @@ def main() -> None:
     checks = []
     try:
         meta = call("meta")
-        assert meta["api_version"] == 3
+        assert meta["api_version"] == 4
         with tempfile.TemporaryDirectory(prefix="infomatrix-core-smoke-") as tmp:
             path = str(Path(tmp) / "library.sqlite")
 
@@ -168,6 +168,16 @@ def main() -> None:
                 "one failed feed is recorded and does not abort the due batch"
             )
             failures.clear()
+            backup = dbcall("export_backup")["archive_json"]
+            restored_path = Path(tmp) / "restored.sqlite"
+            restored = call("restore_backup", {"db_path": str(restored_path), "archive_json": backup})
+            assert restored["feeds"] == 2 and restored["entries"] == 2
+            restored_detail = call("get_entry", {"db_path": str(restored_path), "item_id": selected["id"]})
+            assert "let answer = 42;" in restored_detail["content_text"]
+            assert call("list_entries", {"db_path": str(restored_path), "q": "answer"})
+            rejected = call("restore_backup", {"db_path": str(restored_path), "archive_json": backup}, expect_ok=False)
+            assert "empty library" in rejected
+            checks.append("portable backup preserves subscriptions/full text/search and rejects overwriting an existing library")
 
         if args.demo_db:
             demo = args.demo_db.resolve()

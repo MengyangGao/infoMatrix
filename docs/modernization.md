@@ -63,3 +63,23 @@ The modernization was pushed to `main` with the owner's authorization. [The comp
 The first remote run found that a new Homebrew tap did not contain a `Casks` directory. The workflow now creates it before copying the cask, and the online audit passed. Native platform builds and real FFI tests passed on Windows and Linux as well as the locally tested targets.
 
 The recorded passing application/CI revision is `c5ee2b3`; a subsequent documentation-only commit records these results without changing application source. No public release, npm publish, signed store submission or cask version update was performed. The existing cask still refers to the previously published release.
+
+
+## Portable library backups — 0.3.0 (unreleased)
+
+Added a versioned JSON library archive, implemented in Rust and exposed through native file
+dialogs in SwiftUI and Flutter. The workflow covers saved content and reading state beyond
+OPML subscriptions, with explicit empty-library restoration and corruption/version checks.
+The source version is consistent across Cargo, Apple, Flutter and npm; no release is published.
+
+Current local checks: 122 Rust tests, 34 Swift tests (1 live-network test skipped), 14
+Flutter tests, 12 npm tests and 5 packaging contract tests passed. Native C ABI smoke verifies
+feed/full-text/search restoration. The Android API 36 device test verifies backup restore,
+starred state, Chinese search and rejection of a second restore. Apple universal XCFramework,
+macOS ad-hoc ZIP/DMG, iOS simulator package and Android preview APK/AAB builds passed.
+
+The macOS file dialog exported a real demo library, and attempting to restore into that
+populated library showed the expected refusal. The committed backup screenshot is a native
+capture. Flutter dialog save/cancel/restore flows are widget-tested; native platform picker
+interaction was manually checked on macOS only. CloudKit and physical devices are outside
+this iteration's validation. [Machine-readable checks](validation/backup-iteration.json).

@@ -1,6 +1,6 @@
 {
   "name": "@mengyanggao/infomatrix",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "InfoMatrix CLI installer and launcher",
   "bin": {
     "infomatrix": "bin/infomatrix.js"

@@ -7,14 +7,18 @@ import 'package:flutter/services.dart';
 import '../core/models.dart';
 import '../core/reader_presentation.dart';
 import '../core/reader_backend.dart';
+import '../core/library_backup_files.dart';
+import 'library_backup_dialog.dart';
 
 class ReaderShellPage extends StatefulWidget {
   const ReaderShellPage({
     required this.backend,
+    this.backupFiles = const NativeLibraryBackupFiles(),
     super.key,
   });
 
   final ReaderBackend backend;
+  final LibraryBackupFiles backupFiles;
 
   @override
   State<ReaderShellPage> createState() => _ReaderShellPageState();
@@ -384,6 +388,28 @@ class _ReaderShellPageState extends State<ReaderShellPage> {
       final result = await widget.backend.importOpml(xml);
       await _loadFeeds(resetSelection: true);
       _statusText = 'OPML 导入完成: ${result.uniqueFeedCount} 个订阅';
+    });
+  }
+
+  Future<void> _libraryBackup() async {
+    final action = await showDialog<LibraryBackupAction>(
+        context: context, builder: (_) => const LibraryBackupDialog());
+    if (!mounted || action == null) return;
+    await _runBusy(() async {
+      if (action == LibraryBackupAction.save) {
+        final archive = await widget.backend.exportLibraryBackup();
+        if (!mounted) return;
+        final saved = await widget.backupFiles.save(archive);
+        _statusText = saved ? '资料库备份已保存' : '已取消保存备份';
+      } else {
+        final archive = await widget.backupFiles.pick();
+        if (!mounted || archive == null) return;
+        final summary = await widget.backend.restoreLibraryBackup(archive);
+        _searchController.clear();
+        await _loadFeeds(resetSelection: true);
+        _statusText =
+            '已恢复 ${summary.entries} 条内容、${summary.feeds} 个订阅和 ${summary.groups} 个分组';
+      }
     });
   }
 
@@ -1389,6 +1415,9 @@ class _ReaderShellPageState extends State<ReaderShellPage> {
                 value: 'export_opml',
                 child: Text('导出 OPML'),
               ),
+              PopupMenuDivider(),
+              PopupMenuItem<String>(
+                  value: 'library_backup', child: Text('资料库备份与恢复…')),
             ],
             child: const Padding(
               padding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
@@ -1422,6 +1451,9 @@ class _ReaderShellPageState extends State<ReaderShellPage> {
         return;
       case 'export_opml':
         await _exportOpml();
+        return;
+      case 'library_backup':
+        await _libraryBackup();
         return;
     }
   }
