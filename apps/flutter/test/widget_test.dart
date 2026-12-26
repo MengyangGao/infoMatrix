@@ -621,6 +621,7 @@ void main() {
     files.selected = 'portable-fixture';
     await choose('从备份恢复');
     expect(find.textContaining('试恢复 2 条内容'), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
     expect(backend.backupRestores, 0);
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();

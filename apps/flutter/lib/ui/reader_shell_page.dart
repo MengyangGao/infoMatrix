@@ -395,56 +395,67 @@ class _ReaderShellPageState extends State<ReaderShellPage> {
     final action = await showDialog<LibraryBackupAction>(
         context: context, builder: (_) => const LibraryBackupDialog());
     if (!mounted || action == null) return;
-    await _runBusy(() async {
-      if (action == LibraryBackupAction.save) {
+    if (action == LibraryBackupAction.save) {
+      await _runBusy(() async {
         final archive = await widget.backend.exportLibraryBackup();
         if (!mounted) return;
         final saved = await widget.backupFiles.save(archive);
         _statusText = saved ? '资料库备份已保存' : '已取消保存备份';
-      } else {
-        final archive = await widget.backupFiles.pick();
-        if (!mounted || archive == null) return;
-        final LibraryBackupSummary preview;
-        try {
-          preview = await widget.backend.previewLibraryBackup(archive);
-        } on ReaderBackendException {
-          throw ReaderBackendException('备份检查失败，资料库未更改。请确认文件完整，且来自兼容版本。');
-        }
-        if (!mounted) return;
-        final confirmed = await showDialog<bool>(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: const Text('确认恢复到此设备？'),
-            scrollable: true,
-            content: Text(
-                '已在临时资料库试恢复 ${preview.entries} 条内容、${preview.feeds} 个订阅和 ${preview.groups} 个分组。还将导入设置及同步记录。请仅使用来源可信的文件。'),
-            actions: [
-              TextButton(
-                  onPressed: () => Navigator.pop(context, false),
-                  child: const Text('取消')),
-              FilledButton(
-                  onPressed: () => Navigator.pop(context, true),
-                  child: const Text('确认恢复')),
-            ],
-          ),
-        );
-        if (!mounted || confirmed != true) return;
-        final LibraryBackupSummary summary;
-        try {
-          summary = await widget.backend.restoreLibraryBackup(archive);
-        } on ReaderBackendException catch (error) {
-          if (error.message.contains('empty library')) {
-            throw ReaderBackendException('此资料库已有内容、设置或同步记录，无法恢复。原有数据已保留。');
-          }
-          rethrow;
-        }
-        if (!mounted) return;
-        _searchDebounce?.cancel();
-        _searchController.clear();
-        await _loadFeeds(resetSelection: true);
-        _statusText =
-            '已恢复 ${summary.entries} 条内容、${summary.feeds} 个订阅和 ${summary.groups} 个分组';
+      });
+      return;
+    }
+
+    String? selected;
+    LibraryBackupSummary? checked;
+    await _runBusy(() async {
+      final file = await widget.backupFiles.pick();
+      if (!mounted || file == null) return;
+      try {
+        checked = await widget.backend.previewLibraryBackup(file);
+        selected = file;
+      } on ReaderBackendException {
+        throw ReaderBackendException('备份检查失败，资料库未更改。请确认文件完整，且来自兼容版本。');
       }
+    });
+
+    // The confirmation dialog is idle. Keep the exact bytes that were previewed.
+    final archive = selected;
+    final preview = checked;
+    if (!mounted || archive == null || preview == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('确认恢复到此设备？'),
+        scrollable: true,
+        content: Text(
+            '已在临时资料库试恢复 ${preview.entries} 条内容、${preview.feeds} 个订阅和 ${preview.groups} 个分组。还将导入设置及同步记录。请仅使用来源可信的文件。'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('取消')),
+          FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('确认恢复')),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    await _runBusy(() async {
+      final LibraryBackupSummary summary;
+      try {
+        summary = await widget.backend.restoreLibraryBackup(archive);
+      } on ReaderBackendException catch (error) {
+        if (error.message.contains('empty library')) {
+          throw ReaderBackendException('此资料库已有内容、设置或同步记录，无法恢复。原有数据已保留。');
+        }
+        rethrow;
+      }
+      if (!mounted) return;
+      _searchDebounce?.cancel();
+      _searchController.clear();
+      await _loadFeeds(resetSelection: true);
+      _statusText =
+          '已恢复 ${summary.entries} 条内容、${summary.feeds} 个订阅和 ${summary.groups} 个分组';
     });
   }
 
