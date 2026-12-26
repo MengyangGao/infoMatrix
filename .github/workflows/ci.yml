@@ -66,6 +66,14 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: core
+      - name: Ensure unzip is available to the Flutter installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) {
+            choco install unzip --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           flutter-version: '3.44.8'
@@ -87,7 +95,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev xvfb xauth
           tooling/scripts/package_flutter_linux_release.sh
       - name: Windows portable package
         if: runner.os == 'Windows'
@@ -95,6 +103,20 @@ jobs:
         run: tooling/scripts/package_flutter_windows_release.sh
         env:
           INFOMATRIX_BUILD_MSIX: '0'
+      - name: Launch the extracted desktop package and test the bundled core
+        shell: bash
+        run: |
+          mkdir -p .derivedData/unpacked
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            tar -xzf dist/releases/linux/InfoMatrix-linux-x64.tar.gz -C .derivedData/unpacked
+            app=.derivedData/unpacked/InfoMatrix-linux
+            python3 tooling/scripts/smoke_core.py --library "$app/libffi_bridge.so"
+            xvfb-run -a python3 tooling/scripts/smoke_desktop.py "$app/InfoMatrix"
+          else
+            python -m zipfile -e dist/releases/windows/InfoMatrix-windows-x64.zip .derivedData/unpacked
+            python tooling/scripts/smoke_core.py --library .derivedData/unpacked/ffi_bridge.dll
+            python tooling/scripts/smoke_desktop.py .derivedData/unpacked/InfoMatrix.exe
+          fi
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: desktop-${{ runner.os }}
@@ -118,7 +140,16 @@ jobs:
       - run: swift test --disable-sandbox
         working-directory: apps/apple
       - run: tooling/scripts/package_macos_release.sh
+        env:
+          INFOMATRIX_APPLE_CORE_READY: '1'
       - run: tooling/scripts/package_ios_release.sh
+        env:
+          INFOMATRIX_APPLE_CORE_READY: '1'
+      - name: Check extracted macOS signature and launch
+        run: |
+          ditto -x -k dist/releases/macos/InfoMatrix-macos.zip .derivedData/unpacked
+          codesign --verify --deep --strict .derivedData/unpacked/InfoMatrix.app
+          python3 tooling/scripts/smoke_desktop.py .derivedData/unpacked/InfoMatrix.app/Contents/MacOS/InfoMatrix
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: apple-preview
@@ -171,4 +202,5 @@ jobs:
           brew tap-new infomatrix/ci
           mkdir -p "$(brew --repo infomatrix/ci)/Casks"
           cp Casks/infomatrix.rb "$(brew --repo infomatrix/ci)/Casks/infomatrix.rb"
+          brew trust --cask infomatrix/ci/infomatrix
           brew audit --cask --strict --online infomatrix/ci/infomatrix
