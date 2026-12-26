@@ -12,6 +12,7 @@ cask "infomatrix" do
     strategy :github_latest
   end
 
+  conflicts_with cask: "infomatrix@preview"
   depends_on macos: :sonoma
 
   app "InfoMatrix.app"

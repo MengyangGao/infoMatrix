@@ -1,0 +1,35 @@
+name: Homebrew preview install
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "Casks/**"
+      - ".github/workflows/homebrew-preview.yml"
+permissions:
+  contents: read
+jobs:
+  install:
+    runs-on: macos-26
+    timeout-minutes: 12
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_ANALYTICS: "1"
+    steps:
+      - name: Tap and install just the preview cask
+        run: |
+          brew tap mengyanggao/infomatrix https://github.com/MengyangGao/infoMatrix.git
+          tap_dir="$(brew --repo mengyanggao/infomatrix)"
+          test "$(git -C "$tap_dir" rev-parse HEAD)" = "$GITHUB_SHA"
+          brew install --cask mengyanggao/infomatrix/infomatrix@preview
+      - name: Verify installed bundle, version, resources and architectures
+        run: |
+          app=/Applications/InfoMatrix.app
+          brew list --cask --versions infomatrix@preview
+          codesign --verify --deep --strict --verbose "$app"
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$(cat "$(brew --repo mengyanggao/infomatrix)/VERSION")"
+          test -s "$app/Contents/Resources/AppIcon.icns"
+          plutil -lint "$app/Contents/Resources/PrivacyInfo.xcprivacy"
+          lipo "$app/Contents/MacOS/InfoMatrix" -verify_arch arm64 x86_64
+      - name: Uninstall on the disposable runner without zapping data
+        run: brew uninstall --cask mengyanggao/infomatrix/infomatrix@preview
