@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
 import ctypes
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -149,7 +150,7 @@ def main() -> None:
             )
             assert "/a.xml" in conditional
             checks.append("HTTP 304 and cached full text retention")
-            with sqlite3.connect(path) as conn:
+            with closing(sqlite3.connect(path)) as conn, conn:
                 conn.execute(
                     "UPDATE feeds SET next_scheduled_fetch_at='2000-01-01T00:00:00Z'"
                 )
@@ -158,7 +159,7 @@ def main() -> None:
             assert result["refreshed_count"] == 1 and result["failed_count"] == 1, (
                 result
             )
-            with sqlite3.connect(path) as conn:
+            with closing(sqlite3.connect(path)) as conn, conn:
                 count, scheduled = conn.execute(
                     "SELECT failure_count, next_scheduled_fetch_at FROM feeds WHERE id=?",
                     (feeds[0],),
@@ -227,7 +228,7 @@ def main() -> None:
                 is_saved_for_later=True,
                 is_starred=True,
             )
-            with sqlite3.connect(demo) as conn:
+            with closing(sqlite3.connect(demo)) as conn, conn:
                 conn.execute(
                     "UPDATE feeds SET next_scheduled_fetch_at='2099-01-01T00:00:00Z'"
                 )
