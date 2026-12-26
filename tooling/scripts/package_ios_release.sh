@@ -23,6 +23,9 @@ xcodebuild -project "$PROJECT" -scheme InfoMatrix-iOS -configuration Release \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build > "$DERIVED_DATA/simulator-build.log" 2>&1 || { tail -60 "$DERIVED_DATA/simulator-build.log" >&2; exit 1; }
 APP_PATH="$DERIVED_DATA/Build/Products/Release-iphonesimulator/InfoMatrix-iOS.app"
 [[ -d "$APP_PATH" ]] || { echo "Missing simulator app: $APP_PATH" >&2; exit 1; }
+test -s "$APP_PATH/Assets.car"
+plutil -lint "$APP_PATH/PrivacyInfo.xcprivacy"
+plutil -extract CFBundleIcons xml1 -o /dev/null "$APP_PATH/Info.plist"
 plutil -extract UILaunchScreen xml1 -o /dev/null "$APP_PATH/Info.plist"
 ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$RELEASE_DIR/InfoMatrix-iOS-simulator.zip"
 if [[ "$IOS_DEVICE_RELEASE" == 1 ]]; then

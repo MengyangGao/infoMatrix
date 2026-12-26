@@ -26,4 +26,8 @@ powershell.exe -NoProfile -NonInteractive -Command 'Compress-Archive -Path (Join
 if [[ "${INFOMATRIX_BUILD_MSIX:-0}" == 1 ]]; then
   (cd "$FLUTTER_DIR" && dart run msix:create --build-windows false --output-path "$RELEASE_DIR" --output-name InfoMatrix-windows-x64)
 fi
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+  git -C "$ROOT_DIR" status --short
+  git -C "$ROOT_DIR" diff --stat
+fi
 python3 "$ROOT_DIR/tooling/scripts/release_manifest.py" windows "$RELEASE_DIR" --signing unsigned

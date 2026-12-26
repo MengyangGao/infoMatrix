@@ -166,6 +166,10 @@ fi
 
 echo "Copying app bundle to release staging area..."
 ditto "${APP_SOURCE}" "${APP_DIR}"
+# A valid signature alone does not prove Xcode included application resources.
+test -s "$APP_DIR/Contents/Resources/Assets.car"
+test -s "$APP_DIR/Contents/Resources/AppIcon.icns"
+plutil -lint "$APP_DIR/Contents/Resources/PrivacyInfo.xcprivacy"
 
 echo "[3/3] Signing macOS app bundle..."
 sign_item "${APP_DIR}"

@@ -1,0 +1,7 @@
+# Keep generated Flutter registrants and release inputs consistent across runners.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.png binary
+*.ico binary
+*.icns binary
+*.jpg binary

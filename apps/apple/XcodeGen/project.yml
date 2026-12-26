@@ -44,9 +44,10 @@ targets:
       - path: ../Shared
       - path: ../macOS/App/NotificationDeliveryCoordinator.swift
       - path: ../macOS/App/InfoMatrixMacApp.swift
-    resources:
       - path: ../Resources/macOS/Assets.xcassets
+        buildPhase: resources
       - path: ../Resources/PrivacyInfo.xcprivacy
+        buildPhase: resources
     dependencies:
       - framework: ../Frameworks/InfoMatrixCore.xcframework
         embed: false
@@ -70,9 +71,10 @@ targets:
     sources:
       - path: ../Shared
       - path: ../iOS/XcodeApp/iOSApp.swift
-    resources:
       - path: ../Resources/iOS/Assets.xcassets
+        buildPhase: resources
       - path: ../Resources/PrivacyInfo.xcprivacy
+        buildPhase: resources
     dependencies:
       - framework: ../Frameworks/InfoMatrixCore.xcframework
         embed: false
@@ -99,9 +101,10 @@ targets:
     sources:
       - path: ../Shared
       - path: ../iPadOS/XcodeApp/iPadApp.swift
-    resources:
       - path: ../Resources/iOS/Assets.xcassets
+        buildPhase: resources
       - path: ../Resources/PrivacyInfo.xcprivacy
+        buildPhase: resources
     dependencies:
       - framework: ../Frameworks/InfoMatrixCore.xcframework
         embed: false
