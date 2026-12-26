@@ -1,0 +1,93 @@
+name: Microsoft Store MSIX candidate
+on:
+  workflow_dispatch:
+    inputs:
+      identity_name:
+        description: "Partner Center Package/Identity/Name (all blank for a validation-only run)"
+        required: false
+        type: string
+      publisher:
+        description: "Package/Identity/Publisher including CN="
+        required: false
+        type: string
+      publisher_display_name:
+        description: "Package/Properties/PublisherDisplayName"
+        required: false
+        type: string
+      display_name:
+        description: "Reserved app name"
+        required: true
+        default: InfoMatrix
+        type: string
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check inputs and verify public release
+        shell: pwsh
+        env:
+          IDENTITY: ${{ inputs.identity_name }}
+          PUBLISHER: ${{ inputs.publisher }}
+          PUBLISHER_NAME: ${{ inputs.publisher_display_name }}
+        run: |
+          $n = @($env:IDENTITY, $env:PUBLISHER, $env:PUBLISHER_NAME).Where({![string]::IsNullOrWhiteSpace($_)}).Count
+          if ($n -notin @(0,3)) { throw "Provide all three identity fields or none." }
+          if ($n -eq 3 -and ($env:IDENTITY -notmatch '^[a-zA-Z0-9.-]{3,50}$' -or $env:PUBLISHER -notmatch '^CN=.+')) { throw 'Use the exact Store identity.' }
+          if ((Get-Content VERSION -Raw).Trim() -ne '0.3.0') { throw 'Update the release pin for the new version.' }
+          $uri = 'https://github.com/MengyangGao/infoMatrix/releases/download/preview-0.3.0-2/InfoMatrix-windows-x64.zip'
+          Invoke-WebRequest -Uri $uri -OutFile desktop.zip
+          if ((Get-FileHash desktop.zip -Algorithm SHA256).Hash -ne 'c145bdc5beb656581de02ac065adc9936997412b156f9c9867ac146f12b7d4f3') { throw 'Release checksum mismatch' }
+          if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) {
+            choco install unzip --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          flutter-version: '3.44.8'
+          channel: stable
+          cache: true
+      - name: Create an unsigned MSIX for Store submission and check contents
+        shell: pwsh
+        working-directory: apps/flutter
+        env:
+          IDENTITY: ${{ inputs.identity_name }}
+          PUBLISHER: ${{ inputs.publisher }}
+          PUBLISHER_NAME: ${{ inputs.publisher_display_name }}
+          DISPLAY_NAME: ${{ inputs.display_name }}
+        run: |
+          if (!$env:IDENTITY) {
+            $env:IDENTITY = 'InfoMatrix.PackageTest'
+            $env:PUBLISHER = 'CN=InfoMatrix Package Test'
+            $env:PUBLISHER_NAME = 'InfoMatrix Package Test'
+          }
+          flutter pub get --enforce-lockfile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $bundle = "build/windows/x64/runner/Release"
+          Expand-Archive -LiteralPath ../../desktop.zip -DestinationPath $bundle
+          Rename-Item "$bundle/InfoMatrix.exe" 'infomatrix_shell.exe'
+          $out = Join-Path $env:GITHUB_WORKSPACE 'store'
+          New-Item -ItemType Directory -Path $out | Out-Null
+          dart run msix:create --store --build-windows false --sign-msix false --install-certificate false --languages zh-cn --display-name "$env:DISPLAY_NAME" --identity-name "$env:IDENTITY" --publisher "$env:PUBLISHER" --publisher-display-name "$env:PUBLISHER_NAME" --output-path "$out" --output-name InfoMatrix
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $unpacked = Join-Path $env:RUNNER_TEMP 'inspect-msix'
+          [IO.Compression.ZipFile]::ExtractToDirectory("$out/InfoMatrix.msix", $unpacked)
+          [xml]$m = Get-Content -Raw -Encoding utf8 "$unpacked/AppxManifest.xml"
+          if ($m.Package.Identity.Name -cne $env:IDENTITY -or $m.Package.Identity.Publisher -cne $env:PUBLISHER -or $m.Package.Properties.PublisherDisplayName -cne $env:PUBLISHER_NAME -or $m.Package.Properties.DisplayName -cne $env:DISPLAY_NAME -or $m.Package.Identity.Version -ne '0.3.0.0') { throw 'Manifest mismatch' }
+          foreach ($file in @('ffi_bridge.dll', 'flutter_windows.dll', 'data/app.so', 'infomatrix_shell.exe')) {
+            if ((Get-FileHash "$bundle/$file").Hash -ne (Get-FileHash "$unpacked/$file").Hash) { throw "Changed binary $file" }
+          }
+          if (Test-Path "$unpacked/AppxSignature.p7x") { throw 'Expected unsigned Store package' }
+          Write-Output 'Verified Store identity, version and packaged binaries.'
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: inputs.identity_name != ''
+        with:
+          name: InfoMatrix-msix-for-partner-center
+          path: store/InfoMatrix.msix
+          if-no-files-found: error
+          retention-days: 7
