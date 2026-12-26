@@ -1,6 +1,6 @@
 # Building and releasing InfoMatrix
 
-Local packaging never uploads. The GitHub workflow builds and validates a **draft**; publishing it is a separate owner action. Version 0.3.0 is currently an unpublished development revision with portable library backups.
+Local packaging never uploads. The GitHub workflow builds and validates a **draft**; publishing it is a separate owner action. The [0.3.0 preview](downloads.md) uses the tested artifacts of a single CI revision. Preview tags use the `preview-` prefix so they can be distributed separately from stable `v*` builds and npm publishing. No release signing identities were used for this preview.
 
 ## One version
 
@@ -47,7 +47,7 @@ Each platform writes `InfoMatrix-<platform>.SHA256SUMS` and `.manifest.json` wit
 python3 tooling/scripts/prepare_release.py --platforms macos ios android
 ```
 
-The all-platform gate requires macOS/Windows/Linux desktop archives, an Android APK and an iOS simulator/IPA artifact. It rejects missing/changed files, duplicate platform records, unsafe names, version mismatches and disagreeing checksum files. Unit fixtures test these contracts; they are not substitutes for native platform builds.
+The all-platform gate requires macOS/Windows/Linux desktop archives, an Android APK and an iOS simulator/IPA artifact. It rejects missing or changed files, empty packages, incorrect byte counts, duplicate platform records, unsafe names, inconsistent build numbers or revisions, version mismatches and disagreeing checksum files. Draft creation also requires the checked-out Git revision. Unit fixtures test these contracts; they are not substitutes for native platform builds.
 
 `release.yml` runs checks, builds platform jobs, downloads their artifacts, validates them and creates/updates a draft from the exact `v<VERSION>` tag. It refuses to overwrite an already published release. Manual runs without `create_draft` only retain Actions artifacts.
 

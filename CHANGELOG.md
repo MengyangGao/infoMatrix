@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-26 · Preview
+
+### Added
+- Export subscriptions, notes, captures, groups, reading state and sync history as a portable JSON library.
+- Trial-restore the file in memory, review counts, then confirm before writing to an empty library. A cancel never writes to the target.
+- Start a note or restore a backup from an empty reader, and clear searches with no results.
+
+### Fixed
+- Preserve previously captured text on legacy migration when the body timestamp differs from the feed source. Recover older table layouts by mapping columns by name.
+- Include icons and privacy manifests in both Apple app bundles and fail packaging if required resources are missing.
+- Check Git revision, build number, artifact length and checksum across platform packages. Launch freshly extracted desktop packages with an isolated database in CI.
+
+This preview includes the earlier unpublished 0.2.0 changes. Read the [installation and migration guide](docs/downloads.md) before upgrading.
+
 ## [0.2.0] - Unreleased
 
 ### Changed

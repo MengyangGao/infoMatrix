@@ -65,12 +65,12 @@ The first remote run found that a new Homebrew tap did not contain a `Casks` dir
 The recorded passing application/CI revision is `c5ee2b3`; a subsequent documentation-only commit records these results without changing application source. No public release, npm publish, signed store submission or cask version update was performed. The existing cask still refers to the previously published release.
 
 
-## Portable library backups — 0.3.0 (unreleased)
+## Portable library backups — 0.3.0 development snapshot
 
 Added a versioned JSON library archive, implemented in Rust and exposed through native file
 dialogs in SwiftUI and Flutter. The workflow covers saved content and reading state beyond
 OPML subscriptions, with explicit empty-library restoration and corruption/version checks.
-The source version is consistent across Cargo, Apple, Flutter and npm; no release is published.
+These results describe the development build before the December preview. See [the preview checks](preview-validation.md) for later changes.
 
 Current local checks: 122 Rust tests, 34 Swift tests (1 live-network test skipped), 14
 Flutter tests, 12 npm tests and 5 packaging contract tests passed. Native C ABI smoke verifies

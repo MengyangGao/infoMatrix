@@ -239,6 +239,8 @@ Public health and metadata routes remain available without a token:
 ## Portable backup C ABI (version 4)
 
 - `infomatrix_core_export_backup_json({db_path?})` returns `{archive_json}`.
+- `infomatrix_core_preview_backup_json({archive_json})` returns `{feeds, entries, groups}`
+  from an isolated in-memory restore. It ignores any supplied database path.
 - `infomatrix_core_restore_backup_json({db_path?, archive_json})` returns `{feeds, entries, groups}`
   after a complete atomic restoration, or the ordinary error envelope.
 

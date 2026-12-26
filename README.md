@@ -4,6 +4,8 @@
 
 InfoMatrix is a local-first reader built with a shared Rust core, SwiftUI on Apple platforms, and Flutter on Windows, Linux, and Android. Subscribe to RSS/Atom/JSON Feed, save a page for later, or write a note without an account or a server.
 
+**[Download 0.3.0 preview](#downloads) · [中文安装与迁移指南](docs/downloads.md)**
+
 ![InfoMatrix macOS reader](docs/assets/macos-reader.png)
 
 <details><summary>Search and mobile views</summary>
@@ -16,6 +18,20 @@ InfoMatrix is a local-first reader built with a shared Rust core, SwiftUI on App
 
 Screenshots are captured from the running apps with local demo content. They are not design mockups.
 
+## Downloads
+
+**[下载与安装指南](docs/downloads.md) · [GitHub Releases](https://github.com/MengyangGao/infoMatrix/releases/tag/preview-0.3.0-2)**
+
+| Platform | Direct downloads · 0.3.0 preview | Distribution |
+| --- | --- | --- |
+| macOS 14+, Apple silicon + Intel | [DMG](https://github.com/MengyangGao/infoMatrix/releases/download/preview-0.3.0-2/InfoMatrix-macos.dmg) · [ZIP](https://github.com/MengyangGao/infoMatrix/releases/download/preview-0.3.0-2/InfoMatrix-macos.zip) | Ad-hoc signed. Gatekeeper may block this unnotarized preview. |
+| Windows x64 | [Portable ZIP](https://github.com/MengyangGao/infoMatrix/releases/download/preview-0.3.0-2/InfoMatrix-windows-x64.zip) | Unsigned. Extract all files before running InfoMatrix.exe. |
+| Ubuntu 24.04 x64 | [DEB](https://github.com/MengyangGao/infoMatrix/releases/download/preview-0.3.0-2/InfoMatrix-linux-x64.deb) · [tar.gz](https://github.com/MengyangGao/infoMatrix/releases/download/preview-0.3.0-2/InfoMatrix-linux-x64.tar.gz) | Requires GTK 3 and compatible glibc. |
+| Android 7.0+ | [Test APK](https://github.com/MengyangGao/infoMatrix/releases/download/preview-0.3.0-2/InfoMatrix-android-preview.apk) | Development key. In-place upgrades are not guaranteed. |
+| iOS developers | [Simulator ZIP](https://github.com/MengyangGao/infoMatrix/releases/download/preview-0.3.0-2/InfoMatrix-iOS-simulator.zip) | Xcode Simulator only. No physical iPhone installer. |
+
+Back up your existing library before upgrading. Desktop migrations are forward-only. **Do not uninstall an Android build that holds your only copy of a library.** The [release page](https://github.com/MengyangGao/infoMatrix/releases/tag/preview-0.3.0-2) includes SHA-256 manifests. Homebrew and npm may still serve earlier versions.
+
 ## What works
 
 - **Follow feeds:** direct subscription, website discovery with candidate selection, groups, and OPML import/export.
@@ -27,20 +43,6 @@ Screenshots are captured from the running apps with local demo content. They are
 - **Keep local ownership:** SQLite storage, transactional state changes, and a replayable sync journal. Apple CloudKit is optional and still needs live account/provisioning validation.
 
 No AI service, hosted database, or telemetry is required. Background refresh runs while the app is running; this is not a claim of unrestricted background execution on mobile operating systems. Apple notification delivery is implemented; Flutter does not yet deliver native notifications.
-
-## Status and downloads
-
-The source on `main` prepares **0.3.0**; no 0.3.0 release has been published. Existing downloads remain on [GitHub Releases](https://github.com/MengyangGao/infomatrix/releases). Existing Homebrew/npm versions may therefore differ from this source tree.
-
-| Target | App shell / package | Validation coverage |
-| --- | --- | --- |
-| macOS 14+ | SwiftUI, universal ZIP + DMG | Built, ad-hoc signature verified, launched and exercised |
-| iOS 17+ | SwiftUI, simulator ZIP; optional signed IPA | Built and exercised in iOS 26.3 simulator |
-| Android API 24+ | Flutter, APK + AAB | Built, launched; native persistence test passed on API 36 |
-| Windows x64 | Flutter, portable ZIP; optional MSIX | Build, real FFI tests and packaging run in GitHub Actions |
-| Linux x64 | Flutter, Ubuntu 24.04 DEB + tar.gz | Build, real FFI tests and packaging run in GitHub Actions |
-
-Preview packages are explicitly marked as unsigned, ad-hoc, or development-signed in their manifests. A simulator ZIP is not an iPhone installer. Store distribution and macOS notarization require the owner's signing setup.
 
 ## Quick start
 
@@ -91,7 +93,8 @@ This serves deterministic feeds and pages on loopback and creates a separate lib
 ## Back up your library
 
 Choose **资料库备份与恢复…** from the reader's more menu. Native file dialogs let you
-save a JSON backup or select one to restore. OPML remains available for subscription-only
+save a JSON backup or select one to restore. Before asking for confirmation, InfoMatrix
+restores the selected bytes in memory and displays the subscription, group and item counts. OPML remains available for subscription-only
 interchange; a library backup also preserves saved content and reading state.
 
 Restoration requires a **new, empty local library**, including settings and sync history.

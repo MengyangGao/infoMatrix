@@ -56,3 +56,15 @@ Both shells bound file reads to 64 MiB. Rust enforces the same byte cap and 200,
 rows; large libraries need SQLite's physical backup tools. New schema/format versions are
 rejected until explicit compatibility is implemented. Sync journal/receipt history is retained
 without emitting new mutations during restore.
+
+### Upgrade and confirmation in 0.3.0
+
+For 0.1.5 databases that predate the content-origin field, migration uses the difference between
+source and body timestamps as a signal for earlier manual captures. This cannot recover content
+already replaced in an old library. A historical ALTER TABLE may place a setting at the end of
+a table. Restore requires the full set of column names exactly once and maps them to local order.
+
+Both clients trial-restore the selected bytes into a separate in-memory SQLite database. They
+show the resulting counts before asking for confirmation. Cancellation discards the preview.
+Confirmation passes the same bytes to the normal restore operation, which validates again and
+rechecks the destination under its write lock. Preview does not guarantee the destination is empty.
