@@ -209,3 +209,85 @@ fn journal_failure_does_not_leave_a_partial_note_or_state_write() {
     assert!(db.delete_entry("note").is_err());
     assert!(db.get_item_detail("note").is_ok());
 }
+
+// v0.1.5 still used user_version=0. These four SQL files also shipped in that
+// tag. Cards imported from older installations can have auto_full_text appended
+// instead of in the middle of feeds, even though the active columns are identical.
+fn library_v015(path: &std::path::Path, appended_setting: bool) {
+    let conn = rusqlite::Connection::open(path).unwrap();
+    let init = include_str!("../migrations/0001_init.sql");
+    if appended_setting {
+        conn.execute_batch(&init.replace("  auto_full_text INTEGER NOT NULL DEFAULT 1,", ""))
+            .unwrap();
+        conn.execute_batch(
+            "ALTER TABLE feeds ADD COLUMN auto_full_text INTEGER NOT NULL DEFAULT 1",
+        )
+        .unwrap();
+    } else {
+        conn.execute_batch(init).unwrap();
+    }
+    conn.execute_batch(include_str!("../migrations/0002_notifications.sql")).unwrap();
+    conn.execute_batch(include_str!("../migrations/0003_contract_fixes.sql")).unwrap();
+    conn.execute_batch(include_str!("../migrations/0004_refresh_rules.sql")).unwrap();
+    conn.execute_batch(
+        "INSERT INTO feeds(id,feed_url,feed_type,auto_full_text,etag,created_at,updated_at)
+            VALUES('f','https://example.com/feed','rss',0,'old-etag','t1','t1');
+         INSERT INTO feed_groups VALUES('g','Research','t1','t1');
+         INSERT INTO group_memberships VALUES('m','g','f','t1');
+         INSERT INTO entries(id,kind,external_item_id,title,raw_hash,created_at,row_updated_at) VALUES
+            ('itm_legacy','article','1','Old article','first','t1','t2'),
+            ('itm_normal','article','2','Other article','other','t1','t1'),
+            ('note','note',NULL,'Notebook','note','t1','t1');
+         INSERT INTO entry_contents(entry_id,content_text,created_at,updated_at) VALUES
+            ('itm_legacy','Captured body','t1','t2'),
+            ('itm_normal','Original feed body','t1','t1'),
+            ('note','施工笔记','t1','t1');
+         INSERT INTO entry_sources(id,entry_id,source_kind,source_id,created_at,updated_at) VALUES
+            ('src_itm_legacy','itm_legacy','feed','f','t1','t1'),
+            ('src_itm_normal','itm_normal','feed','f','t1','t1'),
+            ('src_note','note','manual',NULL,'t1','t1');
+         INSERT INTO entry_states(entry_id,is_starred,is_read,created_at,updated_at)
+            VALUES('itm_legacy',1,1,'t1','t2');
+         INSERT INTO items(id,feed_id,title,raw_hash,created_at,row_updated_at)
+            VALUES('removed','f','Deleted before upgrade','removed','t1','t1');",
+    ).unwrap();
+}
+
+#[test]
+fn v015_captures_survive_upgrade_and_refresh_while_feed_text_still_updates() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("reader.sqlite");
+    library_v015(&path, false);
+    let mut db = Storage::open(path.to_str().unwrap()).unwrap();
+    db.migrate().unwrap();
+    db.migrate().unwrap();
+    assert!(db.get_item_detail("removed").is_err());
+    let mut second = item("f", "itm_normal");
+    second.external_item_id = Some("2".into());
+    db.upsert_items(&[item("f", "itm_scoped"), second]).unwrap();
+    let article = db.get_item_detail("itm_legacy").unwrap();
+    assert!(article.is_starred && article.is_read);
+    assert_eq!(article.content_text.as_deref(), Some("Captured body"));
+    assert_eq!(db.list_items_for_feed("f", 10, Some("Captured")).unwrap().len(), 1);
+    assert_eq!(db.get_item_detail("itm_normal").unwrap().content_text.as_deref(), Some("Teaser"));
+}
+
+#[test]
+fn backup_from_an_incrementally_upgraded_library_restores_on_a_clean_install() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("reader.sqlite");
+    library_v015(&path, true);
+    let db = Storage::open(path.to_str().unwrap()).unwrap();
+    db.migrate().unwrap();
+    let backup = db.export_library_backup().unwrap();
+    let mut target = database();
+    let stats = target.restore_library_backup(&backup).unwrap();
+    assert_eq!((stats.feeds, stats.groups, stats.entries), (1, 1, 3));
+    let subscription = target.get_feed("f").unwrap();
+    assert!(!subscription.auto_full_text);
+    assert_eq!(subscription.etag.as_deref(), Some("old-etag"));
+    assert_eq!(target.list_groups_for_feed("f").unwrap()[0].name, "Research");
+    assert_eq!(target.get_item_detail("note").unwrap().content_text.as_deref(), Some("施工笔记"));
+    assert!(target.get_item_detail("itm_legacy").unwrap().is_starred);
+    assert_eq!(target.list_items_for_feed("f", 10, Some("Captured")).unwrap().len(), 1);
+}

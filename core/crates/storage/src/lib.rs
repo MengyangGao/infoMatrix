@@ -501,17 +501,20 @@ impl Storage {
         if version == SCHEMA_VERSION {
             return Ok(());
         }
-        if version > SCHEMA_VERSION {
-            return Err(StorageError::Serialization(
-                "database was created by a newer InfoMatrix version".into(),
-            ));
-        }
         let tx = rusqlite::Transaction::new_unchecked(
             &self.conn,
             rusqlite::TransactionBehavior::Immediate,
         )?;
         // Recheck after acquiring the write lock; another process may have migrated it.
         let version: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if version > SCHEMA_VERSION {
+            return Err(StorageError::Serialization(
+                "database was created by a newer InfoMatrix version".into(),
+            ));
+        }
+        if version == SCHEMA_VERSION {
+            return Ok(());
+        }
         if version == 0 {
             let already_unified: bool = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='entries')",

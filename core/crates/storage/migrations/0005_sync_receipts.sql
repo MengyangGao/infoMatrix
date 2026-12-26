@@ -13,3 +13,16 @@ CREATE TABLE IF NOT EXISTS sync_entity_versions (
 CREATE INDEX IF NOT EXISTS idx_entry_source_identity ON entry_sources(source_kind, source_id, entry_id);
 
 ALTER TABLE entry_contents ADD COLUMN content_origin TEXT NOT NULL DEFAULT 'feed';
+
+-- v0.1.5 upsert_entries wrote identical timestamps to the source and its
+-- content. A later full-text capture updated the content, leaving the source
+-- timestamp unchanged. Preserve such captures through the first feed refresh.
+UPDATE entry_contents SET content_origin = 'manual'
+WHERE entry_id IN (SELECT entry_id FROM entry_sources WHERE source_kind <> 'feed');
+
+UPDATE entry_contents SET content_origin = 'extracted'
+WHERE entry_id IN (
+    SELECT s.entry_id FROM entry_sources s
+    JOIN entry_contents c ON c.entry_id = s.entry_id
+    WHERE s.source_kind = 'feed' AND c.updated_at <> s.updated_at
+);

@@ -50,6 +50,33 @@ mod tests {
     }
 
     #[test]
+    fn backup_preview_uses_real_restore_checks_without_touching_the_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("destination.sqlite");
+        let source = open_storage(&Some(":memory:".into())).unwrap();
+        source.create_group("Research").unwrap();
+        let archive = source.export_library_backup().unwrap();
+        let request = |archive: &str| {
+            CString::new(serde_json::json!({"db_path": path, "archive_json": archive}).to_string())
+                .unwrap()
+        };
+        let invalid = request("{}");
+        let rejected =
+            decode_envelope(unsafe { infomatrix_core_preview_backup_json(invalid.as_ptr()) });
+        assert_eq!(rejected["ok"], false);
+        let input = request(&archive);
+        let preview =
+            decode_envelope(unsafe { infomatrix_core_preview_backup_json(input.as_ptr()) });
+        assert_eq!(preview["ok"], true);
+        assert_eq!(preview["data"], serde_json::json!({"feeds": 0, "groups": 1, "entries": 0}));
+        assert!(!path.exists());
+        let restored =
+            decode_envelope(unsafe { infomatrix_core_restore_backup_json(input.as_ptr()) });
+        assert_eq!(restored, preview);
+        assert!(path.exists());
+    }
+
+    #[test]
     fn can_add_and_list_subscription() {
         let temp = tempfile::NamedTempFile::new().expect("temp db");
         let db_path = temp.path().to_string_lossy().to_string();

@@ -60,6 +60,22 @@ struct RestoreBackupInput {
     archive_json: String,
 }
 
+/// Preview a portable snapshot using the same restoration checks as a real import.
+/// The destination path is ignored. This call never opens the user's library.
+///
+/// # Safety
+/// `input` must be a valid, null-terminated C string for the duration of this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn infomatrix_core_preview_backup_json(input: *const c_char) -> *mut c_char {
+    match with_input::<RestoreBackupInput, _>(input, |payload| {
+        let mut db = storage::Storage::open_in_memory().map_err(|e| e.to_string())?;
+        db.migrate().map_err(|e| e.to_string())?;
+        db.restore_library_backup(&payload.archive_json).map_err(|e| e.to_string())
+    }) {
+        Ok(ptr) | Err(ptr) => ptr,
+    }
+}
+
 /// Restore a verified portable snapshot into an empty local library, atomically.
 ///
 /// # Safety

@@ -183,17 +183,27 @@ impl Storage {
         let mut summary = BackupSummary { feeds: 0, entries: 0, groups: 0 };
         for (table, &name) in archive.tables.iter().zip(TABLES) {
             let cols = columns(&tx, name)?;
-            if table.columns != cols.iter().map(|c| c.0.clone()).collect::<Vec<_>>() {
-                return Err(invalid("Backup columns do not match the supported schema."));
+            // Historical ALTER TABLE upgrades can place a column at a different
+            // position than a clean install. Require a complete permutation and
+            // bind in local order; archive identifiers never enter the SQL.
+            let mismatch = || invalid("Backup columns do not match the supported schema.");
+            if table.columns.len() != cols.len() {
+                return Err(mismatch());
             }
+            let positions = cols
+                .iter()
+                .map(|(name, _, _)| table.columns.iter().position(|c| c == name))
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(mismatch)?;
             let markers = vec!["?"; cols.len()].join(",");
             let mut insert = tx.prepare(&format!("INSERT INTO {name} VALUES({markers})"))?;
             for row in &table.rows {
                 if row.len() != cols.len() {
                     return Err(invalid("Backup row width is invalid."));
                 }
-                let values = row
+                let values = positions
                     .iter()
+                    .map(|&position| &row[position])
                     .zip(&cols)
                     .map(|(value, (column, kind, required))| {
                         let sql = match value {
@@ -313,7 +323,8 @@ mod tests {
 
     #[test]
     fn corrupt_unknown_or_broken_relationships_roll_back_every_insert() {
-        for fault in ["checksum", "version", "table", "foreign_key", "type", "columns"] {
+        for fault in ["checksum", "version", "table", "foreign_key", "type", "columns", "duplicate"]
+        {
             let mut archive: Archive =
                 serde_json::from_str(&fixture().export_library_backup().unwrap()).unwrap();
             match fault {
@@ -323,6 +334,7 @@ mod tests {
                 "foreign_key" => archive.tables[4].rows[0][0] = Value::from("missing entry"),
                 "type" => archive.tables[5].rows[0][1] = Value::from("not a boolean"),
                 "columns" => archive.tables[5].columns[0] = "arbitrary".into(),
+                "duplicate" => archive.tables[5].columns[0] = "is_read".into(),
                 _ => unreachable!(),
             }
             if fault != "checksum" {
