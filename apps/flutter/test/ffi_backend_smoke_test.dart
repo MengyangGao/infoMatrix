@@ -59,6 +59,10 @@ void main() {
           dbPath: '${directory.path}/restored.sqlite',
           explicitLibPath: libraryPath());
       try {
+        expect((await restored.previewLibraryBackup(backup)).entries, 1);
+        expect(await restored.listAllItems(), isEmpty);
+        await expectLater(restored.previewLibraryBackup('not JSON'),
+            throwsA(isA<Exception>()));
         expect((await restored.restoreLibraryBackup(backup)).entries, 1);
         final copied = (await restored.listAllItems(searchQuery: '换行')).single;
         expect(copied.isStarred, isTrue);

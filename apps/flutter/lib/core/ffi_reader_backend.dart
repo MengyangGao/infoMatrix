@@ -40,6 +40,13 @@ class FfiReaderBackend implements ReaderBackend {
   }
 
   @override
+  Future<LibraryBackupSummary> previewLibraryBackup(String archive) async {
+    final data = await _callWithDb(
+        'infomatrix_core_preview_backup_json', {'archive_json': archive});
+    return LibraryBackupSummary.fromJson(data);
+  }
+
+  @override
   Future<LibraryBackupSummary> restoreLibraryBackup(String archive) async {
     final data = await _callWithDb(
         'infomatrix_core_restore_backup_json', {'archive_json': archive});

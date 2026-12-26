@@ -22,6 +22,13 @@ struct LibraryBackupDocument: FileDocument {
 struct LibraryBackupSheet: View {
     @ObservedObject var state: AppState
     @Environment(\.dismiss) private var dismiss
+    private struct PendingRestore: Identifiable {
+        let id = UUID()
+        let archive: String
+        let summary: LibraryBackupSummary
+    }
+
+    @State private var pending: PendingRestore?
     @State private var importing = false
     @State private var exporting = false
     @State private var working = false
@@ -35,7 +42,7 @@ struct LibraryBackupSheet: View {
                 VStack(alignment: .leading, spacing: 24) {
                     Image(systemName: "externaldrive.badge.checkmark")
                         .font(.system(size: 32)).foregroundStyle(.tint)
-                    Text("让积累留在自己手中")
+                    Text("迁移到新设备，或留一份本地副本")
                         .font(.title2.weight(.semibold))
                     Text("将订阅、分组、文章正文、随想和阅读状态保存为一个可携带的文件。")
                         .foregroundStyle(.secondary)
@@ -53,7 +60,7 @@ struct LibraryBackupSheet: View {
                         VStack(alignment: .leading, spacing: 12) {
                             Label("从备份恢复", systemImage: "arrow.up.document")
                                 .font(.headline)
-                            Text("仅可恢复到全新的空资料库。已有内容、设置或同步记录时会拒绝恢复；失败时不会留下部分数据。")
+                            Text("选择文件后会先检查内容并显示条目数量。确认后仅能写入空资料库，已有设置和同步记录也会阻止恢复。")
                                 .font(.callout).foregroundStyle(.secondary)
                             Button("选择备份文件…") { importing = true }
                                 .buttonStyle(.bordered)
@@ -65,7 +72,7 @@ struct LibraryBackupSheet: View {
                             .foregroundStyle(failed ? Color.red : Color.secondary)
                             .accessibilityIdentifier("backup-status")
                     }
-                    Text("最多 64 MiB · 不包含设备缓存、待发通知和网络日志。OPML 仅备份订阅。")
+                    Text("上限为 64 MiB 和 20 万行数据库记录。备份不包含缓存、待发通知和网络日志。OPML 仅备份订阅。")
                         .font(.caption).foregroundStyle(.secondary)
                 }.padding(24)
             }
@@ -77,6 +84,17 @@ struct LibraryBackupSheet: View {
         .frame(width: 500, height: 660)
         #endif
         .interactiveDismissDisabled(working)
+        .alert(item: $pending) { snapshot in
+            let counts = snapshot.summary
+            return Alert(
+                title: Text("确认恢复到此设备？"),
+                message: Text("已在临时资料库试恢复 \(counts.entries) 条内容、\(counts.feeds) 个订阅和 \(counts.groups) 个分组。还将导入设置及同步记录。请仅使用来源可信的文件。"),
+                primaryButton: .default(Text("确认恢复")) {
+                    Task { await restore(snapshot.archive) }
+                },
+                secondaryButton: .cancel(Text("取消"))
+            )
+        }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
             Task { await importBackup(result) }
         }
@@ -114,8 +132,25 @@ struct LibraryBackupSheet: View {
                 guard let text = String(data: data, encoding: .utf8) else { throw CocoaError(.fileReadCorruptFile) }
                 return text
             }.value
-            failed = !(await state.restoreLibraryBackup(archiveJSON: text))
+            let summary = try await state.previewLibraryBackup(archiveJSON: text)
+            message = nil
+            pending = PendingRestore(archive: text, summary: summary)
+        } catch let error as CocoaError where error.code == .userCancelled {
+            message = nil
+        } catch {
+            message = "备份检查失败，资料库未更改。请确认文件完整，且来自兼容版本。\n" + error.localizedDescription
+            failed = true
+        }
+    }
+
+    private func restore(_ text: String) async {
+        working = true
+        defer { working = false }
+        failed = !(await state.restoreLibraryBackup(archiveJSON: text))
+        if failed, state.errorMessage?.contains("empty library") == true {
+            message = "此资料库已有内容、设置或同步记录，无法恢复。原有数据已保留。"
+        } else {
             message = failed ? state.errorMessage : state.statusMessage
-        } catch { message = error.localizedDescription; failed = true }
+        }
     }
 }

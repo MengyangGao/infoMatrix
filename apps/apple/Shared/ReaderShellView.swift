@@ -485,16 +485,16 @@ public struct ReaderShellView: View {
                                 .listRowSeparator(.hidden)
                                 .id(item.id)
                                 .contextMenu {
-                                    Button(item.isRead ? "Unread" : "Read") {
+                                    Button(item.isRead ? "标为未读" : "标为已读") {
                                         state.toggleRead(item.id, current: item.isRead)
                                     }
-                                    Button(item.isStarred ? "Unstar" : "Star") {
+                                    Button(item.isStarred ? "取消星标" : "加星标") {
                                         state.toggleStarred(item.id, current: item.isStarred)
                                     }
-                                    Button(item.isSavedForLater ? "Unsave" : "Later") {
+                                    Button(item.isSavedForLater ? "移出稍后读" : "稍后读") {
                                         state.toggleSavedForLater(item.id, current: item.isSavedForLater)
                                     }
-                                    Button(item.isArchived ? "Unarchive" : "Archive") {
+                                    Button(item.isArchived ? "取消归档" : "归档") {
                                         state.toggleArchived(item.id, current: item.isArchived)
                                     }
                                 }
@@ -597,11 +597,21 @@ public struct ReaderShellView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
 
-                if state.feeds.isEmpty {
-                    Button("去添加订阅") {
-                        focusedSubscriptionField()
+                if !state.searchQuery.isEmpty && state.items.isEmpty {
+                    Button("清除搜索") {
+                        state.searchQuery = ""
+                        state.applySearch()
                     }
-                    .buttonStyle(.borderedProminent)
+                } else if state.feeds.isEmpty && state.items.isEmpty {
+                    Button("添加订阅", systemImage: "plus.circle") { focusedSubscriptionField() }
+                        .buttonStyle(.borderedProminent)
+                    Button("写随想", systemImage: "square.and.pencil") { activeComposer = .note }
+                    if state.supportsLibraryBackup {
+                        Button("从已有备份开始…", systemImage: "externaldrive") {
+                            isShowingLibraryBackup = true
+                        }
+                        .disabled(state.isLoading)
+                    }
                 }
 
                 if let errorMessage = state.errorMessage, !errorMessage.isEmpty {
@@ -659,6 +669,7 @@ public struct ReaderShellView: View {
     }
 
     private var emptyDetailTitle: String {
+        if !state.searchQuery.isEmpty && state.items.isEmpty { return "没有匹配的内容" }
         guard let selection = state.selectedFeedID else {
             return "没有选中内容"
         }
@@ -687,6 +698,7 @@ public struct ReaderShellView: View {
     }
 
     private var emptyDetailSubtitle: String {
+        if !state.searchQuery.isEmpty && state.items.isEmpty { return "试试更短的关键词，或清除搜索查看当前列表。" }
         guard let selection = state.selectedFeedID else {
             return "从左侧选择一个条目，或者搜索内容。"
         }
@@ -1413,12 +1425,12 @@ private struct ArticleRow: View {
 
                 HStack(spacing: 6) {
                     if item.isSavedForLater {
-                        Label("Later", systemImage: "bookmark.fill")
+                        Label("稍后读", systemImage: "bookmark.fill")
                             .font(.caption2)
                             .foregroundStyle(.green)
                     }
                     if item.isArchived {
-                        Label("Archive", systemImage: "archivebox.fill")
+                        Label("归档", systemImage: "archivebox.fill")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }

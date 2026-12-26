@@ -16,7 +16,7 @@ REQUIRED = {
 }
 
 
-def collect(directory, platforms, version):
+def collect(directory, platforms, version, *, revision=None):
     manifests = {}
     files = []
     for path in sorted(directory.rglob("*.manifest.json")):
@@ -26,16 +26,30 @@ def collect(directory, platforms, version):
             continue
         if platform in manifests or record["version"] != version:
             raise ValueError("Duplicate platform or inconsistent release version")
+        if path.is_symlink() or path.name != PREFIX[platform] + ".manifest.json":
+            raise ValueError("Unexpected manifest filename")
+        if revision and record.get("revision") != revision:
+            raise ValueError(f"Unexpected source revision for {platform}")
+        if manifests:
+            previous = next(iter(manifests.values()))
+            if (record["build_number"], record["revision"]) != (
+                previous["build_number"], previous["revision"]
+            ):
+                raise ValueError("Mixed build numbers or Git revisions")
         lines = []
         names = []
         for artifact in record["artifacts"]:
             name = artifact["name"]
             if Path(name).name != name or "\\" in name:
                 raise ValueError("Unsafe release artifact name")
+            if not re.fullmatch(re.escape(PREFIX[platform]) + r"[-.][a-zA-Z0-9.-]+", name):
+                raise ValueError(f"Unexpected {platform} artifact name: {name}")
             file = path.parent / name
             if (
                 file.is_symlink()
                 or not file.is_file()
+                or file.stat().st_size == 0
+                or file.stat().st_size != artifact["bytes"]
                 or digest(file) != artifact["sha256"]
             ):
                 raise ValueError(f"Missing or changed artifact: {name}")
@@ -52,7 +66,7 @@ def collect(directory, platforms, version):
         ):
             raise ValueError("Missing iOS artifact")
         sums = path.parent / (PREFIX[platform] + ".SHA256SUMS")
-        if sums.read_text() != "".join(lines):
+        if sums.is_symlink() or sums.read_text() != "".join(lines):
             raise ValueError(f"Checksum manifest does not agree: {sums}")
         files += [sums, path]
         manifests[platform] = record
@@ -90,7 +104,12 @@ def main():
     )
     args = parser.parse_args()
     version, _, _ = values()
-    manifests, files = collect(args.directory, args.platforms, version)
+    revision = None
+    if args.draft:
+        revision = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
+        ).strip()
+    manifests, files = collect(args.directory, args.platforms, version, revision=revision)
     cask = cask_update(manifests, version, args.directory / "InfoMatrix-homebrew.rb")
     if cask:
         files.append(cask)

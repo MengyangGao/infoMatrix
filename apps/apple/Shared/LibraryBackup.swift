@@ -16,6 +16,9 @@ public extension ReaderService {
     func exportLibraryBackup() async throws -> LibraryBackupExport {
         throw CocoaError(.featureUnsupported)
     }
+    func previewLibraryBackup(archiveJSON: String) async throws -> LibraryBackupSummary {
+        throw CocoaError(.featureUnsupported)
+    }
     func restoreLibraryBackup(archiveJSON: String) async throws -> LibraryBackupSummary {
         throw CocoaError(.featureUnsupported)
     }

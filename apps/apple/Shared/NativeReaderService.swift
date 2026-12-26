@@ -197,6 +197,10 @@ public actor NativeReaderService: ReaderService {
         try await callFFI(infomatrix_core_export_backup_json)
     }
 
+    public func previewLibraryBackup(archiveJSON: String) async throws -> LibraryBackupSummary {
+        try await callFFI(infomatrix_core_preview_backup_json, payload: ["archive_json": archiveJSON])
+    }
+
     public func restoreLibraryBackup(archiveJSON: String) async throws -> LibraryBackupSummary {
         try await callFFI(infomatrix_core_restore_backup_json, payload: ["archive_json": archiveJSON])
     }

@@ -274,6 +274,10 @@ public final class AppState: ObservableObject {
 
     public var supportsLibraryBackup: Bool { service.supportsLibraryBackup }
 
+    public func previewLibraryBackup(archiveJSON: String) async throws -> LibraryBackupSummary {
+        try await service.previewLibraryBackup(archiveJSON: archiveJSON)
+    }
+
     public func exportLibraryBackup() async -> String? {
         beginLoading()
         defer { endLoading() }

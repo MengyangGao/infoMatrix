@@ -12,6 +12,14 @@ class _FakeBackend extends ReaderBackend {
   @override
   Future<String> exportLibraryBackup() async => 'portable-fixture';
   @override
+  Future<LibraryBackupSummary> previewLibraryBackup(String archive) async {
+    if (archive != 'portable-fixture') {
+      throw ReaderBackendException('invalid backup');
+    }
+    return const LibraryBackupSummary(feeds: 1, entries: 2, groups: 0);
+  }
+
+  @override
   Future<LibraryBackupSummary> restoreLibraryBackup(String archive) async {
     backupRestores++;
     if (archive != 'portable-fixture') {
@@ -612,6 +620,14 @@ void main() {
     expect(backend.backupRestores, 0); // canceled native picker
     files.selected = 'portable-fixture';
     await choose('从备份恢复');
+    expect(find.textContaining('试恢复 2 条内容'), findsOneWidget);
+    expect(backend.backupRestores, 0);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(backend.backupRestores, 0);
+    await choose('从备份恢复');
+    await tester.tap(find.text('确认恢复'));
+    await tester.pumpAndSettle();
     expect(backend.backupRestores, 1);
     expect(find.textContaining('已恢复 2 条内容'), findsOneWidget);
     expect(tester.takeException(), isNull);

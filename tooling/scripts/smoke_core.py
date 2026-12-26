@@ -170,6 +170,12 @@ def main() -> None:
             failures.clear()
             backup = dbcall("export_backup")["archive_json"]
             restored_path = Path(tmp) / "restored.sqlite"
+            preview = call("preview_backup", {"db_path": str(restored_path), "archive_json": backup})
+            assert not restored_path.exists()
+            assert preview["feeds"] == 2 and preview["entries"] == 2
+            call("preview_backup", {"db_path": str(restored_path), "archive_json": "{}"}, expect_ok=False)
+            assert not restored_path.exists()
+            checks.append("valid and invalid backup previews leave the target database untouched")
             restored = call("restore_backup", {"db_path": str(restored_path), "archive_json": backup})
             assert restored["feeds"] == 2 and restored["entries"] == 2
             restored_detail = call("get_entry", {"db_path": str(restored_path), "item_id": selected["id"]})

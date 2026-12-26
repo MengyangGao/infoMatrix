@@ -10,6 +10,7 @@ char *infomatrix_core_health_json(void);
 char *infomatrix_core_meta_json(void);
 char *infomatrix_core_default_db_path_json(void);
 char *infomatrix_core_export_backup_json(const char *input);
+char *infomatrix_core_preview_backup_json(const char *input);
 char *infomatrix_core_restore_backup_json(const char *input);
 char *infomatrix_core_list_feeds_json(const char *input);
 char *infomatrix_core_list_groups_json(const char *input);

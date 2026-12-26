@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 import sys
 import tempfile
 import unittest
@@ -22,6 +23,30 @@ class ReleaseContractTest(unittest.TestCase):
             )
             self.assertEqual(len(manifests["linux"]["artifacts"]), 2)
             self.assertEqual(len(files), 4)
+
+    def test_rejects_mixed_builds_and_invalid_size(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for platform, name in prepare_release.REQUIRED.items():
+                directory = root / platform
+                directory.mkdir()
+                (directory / name).write_bytes(b"package fixture")
+                release_manifest.write_manifest(platform, directory, "unsigned")
+            platforms = list(prepare_release.REQUIRED)
+            path = root / "windows/InfoMatrix-windows-x64.manifest.json"
+            record = json.loads(path.read_text())
+            current = version.values()[0]
+            prepare_release.collect(root, platforms, current, revision=record["revision"])
+            with self.assertRaisesRegex(ValueError, "Unexpected source revision"):
+                prepare_release.collect(root, platforms, current, revision="old-tag")
+            for field in ("revision", "build_number"):
+                path.write_text(json.dumps({**record, field: "different"}))
+                with self.assertRaisesRegex(ValueError, "Mixed build"):
+                    prepare_release.collect(root, platforms, current)
+            record["artifacts"][0]["bytes"] += 1
+            path.write_text(json.dumps(record))
+            with self.assertRaisesRegex(ValueError, "changed artifact"):
+                prepare_release.collect(root, platforms, current)
 
     def test_checked_in_versions_agree(self):
         import subprocess
