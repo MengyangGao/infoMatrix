@@ -1,6 +1,6 @@
 # Building and releasing InfoMatrix
 
-Local packaging never uploads. The GitHub workflow builds and validates a **draft**; publishing it is a separate owner action. The [0.3.0 preview](downloads.md) uses the tested artifacts of a single CI revision. Preview tags use the `preview-` prefix so they can be distributed separately from stable `v*` builds and npm publishing. No release signing identities were used for this preview.
+Local packaging never uploads. The GitHub workflow builds and validates a **draft**; publishing it is a separate owner action. The [0.3.0 preview](downloads.md) uses the tested artifacts of a single CI revision. Preview tags use the `preview-` prefix so they can be distributed separately from stable `v*` builds and npm publishing. CI used no production signing identities. The Android direct-download APK was signed separately on the owner’s Mac, without uploading the key.
 
 ## One version
 
@@ -51,7 +51,9 @@ The all-platform gate requires macOS/Windows/Linux desktop archives, an Android 
 
 `release.yml` runs checks, builds platform jobs, downloads their artifacts, validates them and creates/updates a draft from the exact `v<VERSION>` tag. It refuses to overwrite an already published release. Manual runs without `create_draft` only retain Actions artifacts.
 
-A stable notarized macOS manifest produces an attached `InfoMatrix-homebrew.rb` update. Review and commit that cask separately after publication. The workflow no longer pushes changes into `main` or depends on repository permission to create an automatic pull request. The checked-in cask continues to identify the currently published version.
+A stable notarized macOS manifest produces an attached `InfoMatrix-homebrew.rb` update. Review and commit that cask separately after publication. The workflow no longer pushes changes into `main` or depends on repository permission to create an automatic pull request. The unversioned cask continues to track the stable channel.
+
+The same repository also serves a preview tap. For a preview tagged `preview-X.Y.Z-N`, update `Casks/infomatrix@preview.rb` to version `X.Y.Z,N`. Set its checksum to the SHA-256 of the public macOS ZIP after verifying the release manifest. The separate Homebrew workflow installs from the public tap in a fresh macOS job, verifies the signature, version, icon, privacy manifest and CPU slices, and uninstalls the preview. A successful check does not certify Gatekeeper acceptance. Never remove quarantine as part of installation.
 
 ## npm publication
 
@@ -62,3 +64,28 @@ The CLI downloads on first launch, not during npm installation. It verifies SHA2
 ## Before publishing
 
 Review the draft's manifests and actual app behavior on each target. Verify macOS notarization, iOS provisioning, Android release key and any Windows signing separately. Check clean-machine installs, migration of a backup copy, and permission/account flows. The cross-platform CI workflow has passed. Draft release creation, signing and package publication still require separate validation; [the report](modernization.md) records these boundaries.
+
+## Local Android release key
+
+The direct-download APK is a separate channel from the disposable CI preview. Keep the release key and password outside the repository and CI. For future direct downloads, sign the reviewed APK locally with Android Build Tools, preserving the package identifier and increasing the version code. Verify the same certificate fingerprint as in [the download guide](downloads.md). Never publish a differently signed file as an in-place upgrade.
+
+```bash
+# Set ANDROID_RELEASE_KEY to the owner's local PKCS12 path. Enter the password at the prompt.
+apksigner sign --ks "$ANDROID_RELEASE_KEY" --ks-type PKCS12 --ks-key-alias infomatrix \
+  --out InfoMatrix-android-release.apk InfoMatrix-android-preview.apk
+apksigner verify --verbose --print-certs InfoMatrix-android-release.apk
+zipalign -c -P 16 4 InfoMatrix-android-release.apk
+```
+
+Keep a separate checksum list for the new file. The original CI manifest describes the development-signed preview only.
+
+## Microsoft Store submission
+
+The [MSIX workflow](https://github.com/MengyangGao/infoMatrix/actions/workflows/store-msix.yml) uses the public Windows ZIP for the 0.3.0 preview, pinned by SHA-256. It keeps the installed application files separate from the portable ZIP distribution. For a later build, update the package version, ZIP URL, digest and expected identity version together.
+
+1. Register the appropriate developer account in [Partner Center](https://learn.microsoft.com/en-us/windows/apps/publish/partner-center/open-a-developer-account) and reserve the product name.
+2. Use the exact package name, publisher string including `CN=`, publisher display name and reserved product name. These values are public package metadata. Never enter account passwords, tokens or signing keys into workflow inputs.
+3. Run the workflow manually. With all three identity fields blank, the job uses a test identity, validates the generated package and skips upload. With the registered identity, the MSIX is available as a build artifact for seven days.
+4. Review the manifest and prepare the listing, privacy policy, screenshots and desktop permissions declaration. The workflow does not submit the package to Microsoft. [The Store signs accepted MSIX packages](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/code-signing-options). The downloadable Windows ZIP remains unsigned.
+
+[Windows packaging check](https://github.com/MengyangGao/infoMatrix/actions/runs/51893654211) used a test identity and intentionally did not publish an artifact. It did not register an application or sign an installer.

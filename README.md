@@ -27,10 +27,23 @@ Screenshots are captured from the running apps with local demo content. They are
 | macOS 14+, Apple silicon + Intel | [DMG](https://github.com/MengyangGao/infoMatrix/releases/download/preview-0.3.0-2/InfoMatrix-macos.dmg) · [ZIP](https://github.com/MengyangGao/infoMatrix/releases/download/preview-0.3.0-2/InfoMatrix-macos.zip) | Ad-hoc signed. Gatekeeper may block this unnotarized preview. |
 | Windows x64 | [Portable ZIP](https://github.com/MengyangGao/infoMatrix/releases/download/preview-0.3.0-2/InfoMatrix-windows-x64.zip) | Unsigned. Extract all files before running InfoMatrix.exe. |
 | Ubuntu 24.04 x64 | [DEB](https://github.com/MengyangGao/infoMatrix/releases/download/preview-0.3.0-2/InfoMatrix-linux-x64.deb) · [tar.gz](https://github.com/MengyangGao/infoMatrix/releases/download/preview-0.3.0-2/InfoMatrix-linux-x64.tar.gz) | Requires GTK 3 and compatible glibc. |
-| Android 7.0+ | [Test APK](https://github.com/MengyangGao/infoMatrix/releases/download/preview-0.3.0-2/InfoMatrix-android-preview.apk) | Development key. In-place upgrades are not guaranteed. |
+| Android 7.0+ | [Signed APK](https://github.com/MengyangGao/infoMatrix/releases/download/preview-0.3.0-2/InfoMatrix-android-release.apk) | Release key for direct installs. Back up your library before switching from the debug-signed preview. |
 | iOS developers | [Simulator ZIP](https://github.com/MengyangGao/infoMatrix/releases/download/preview-0.3.0-2/InfoMatrix-iOS-simulator.zip) | Xcode Simulator only. No physical iPhone installer. |
 
-Back up your existing library before upgrading. Desktop migrations are forward-only. **Do not uninstall an Android build that holds your only copy of a library.** The [release page](https://github.com/MengyangGao/infoMatrix/releases/tag/preview-0.3.0-2) includes SHA-256 manifests. Homebrew and npm may still serve earlier versions.
+Back up your existing library before upgrading. Desktop migrations are forward-only. **Do not uninstall an Android build that holds your only copy of a library.** The [release page](https://github.com/MengyangGao/infoMatrix/releases/tag/preview-0.3.0-2) includes SHA-256 manifests. The stable Homebrew and npm channels may still serve earlier versions.
+
+Android direct downloads use the [release checksum file](https://github.com/MengyangGao/infoMatrix/releases/download/preview-0.3.0-2/InfoMatrix-android-release.SHA256SUMS) and [public signing certificate](https://github.com/MengyangGao/infoMatrix/releases/download/preview-0.3.0-2/InfoMatrix-android-release.cer). Certificate SHA-256 is `d2e974869d5927f85af67727d3a22df4964690f517c0013826b934ca34c7e99a`. The original preview APK has a different signing identity.
+
+### Homebrew on macOS
+
+Install the preview from this repository’s own tap. Back up your library first. Use either the preview or the stable cask, since both install `InfoMatrix.app`.
+
+```bash
+brew tap mengyanggao/infomatrix https://github.com/MengyangGao/infoMatrix.git
+brew install --cask mengyanggao/infomatrix/infomatrix@preview
+```
+
+The preview is ad-hoc signed. Homebrew verifies the archive hash, but macOS may block an unnotarized download. The unversioned cask continues to track the older stable release. [Installation test](https://github.com/MengyangGao/infoMatrix/actions/runs/51893087522) · [更新与卸载说明](docs/downloads.md#用-homebrew-安装-macos-预览版)
 
 ## What works
 

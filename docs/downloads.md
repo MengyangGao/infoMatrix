@@ -11,8 +11,17 @@ InfoMatrix 把订阅、保存的网页和随想放在本机。无需账号，可
 | Apple 芯片或 Intel Mac，macOS 14 及以上 | [DMG](https://github.com/MengyangGao/infoMatrix/releases/download/preview-0.3.0-2/InfoMatrix-macos.dmg) 或 [ZIP](https://github.com/MengyangGao/infoMatrix/releases/download/preview-0.3.0-2/InfoMatrix-macos.zip) | 打开磁盘映像或解压，将应用拖到“应用程序”。只有本地临时签名，未经 Apple 公证，系统可能阻止打开。若被阻止，请使用源码构建或等待公证版。 |
 | Windows x64 | [便携版 ZIP](https://github.com/MengyangGao/infoMatrix/releases/download/preview-0.3.0-2/InfoMatrix-windows-x64.zip) | 解压整个文件夹，运行 InfoMatrix.exe。保留同目录的 DLL 和 data 文件夹。此包未经发布者签名。 |
 | Ubuntu 24.04 x64 | [DEB](https://github.com/MengyangGao/infoMatrix/releases/download/preview-0.3.0-2/InfoMatrix-linux-x64.deb) 或 [tar.gz](https://github.com/MengyangGao/infoMatrix/releases/download/preview-0.3.0-2/InfoMatrix-linux-x64.tar.gz) | 在下载目录执行 `sudo apt install ./InfoMatrix-linux-x64.deb`。免安装版解压后运行 `./InfoMatrix-linux/InfoMatrix`，同样需要 GTK 和兼容的 glibc。 |
-| Android 7.0 及以上 | [测试 APK](https://github.com/MengyangGao/infoMatrix/releases/download/preview-0.3.0-2/InfoMatrix-android-preview.apk) | 仅限测试设备，使用开发密钥签名。不同构建的签名可能不同，无法保证覆盖升级。请勿为了安装而直接删除存有资料的旧版。 |
+| Android 7.0 及以上 | [正式密钥签名 APK](https://github.com/MengyangGao/infoMatrix/releases/download/preview-0.3.0-2/InfoMatrix-android-release.apk) | 用于直接下载安装。旧测试版使用不同签名，切换前请先阅读下方备份说明。 |
 | iOS 开发者 | [模拟器 ZIP](https://github.com/MengyangGao/infoMatrix/releases/download/preview-0.3.0-2/InfoMatrix-iOS-simulator.zip) | 仅支持 Xcode 模拟器。解压后使用 `xcrun simctl install booted InfoMatrix-iOS.app`。目前没有 iPhone 真机安装包。 |
+
+## Android 安装与签名核验
+
+首次安装请选择 `InfoMatrix-android-release.apk`。旧的 `-preview.apk` 和测试 AAB 仅供开发验证。APK 使用长期发布密钥签名，产品仍处于 0.3.0 预览阶段，尚未上架应用商店。
+
+两种签名不能互相覆盖。已安装 0.3.0 测试版时，请先导出完整 JSON 到应用外的位置，再通过恢复入口检查备份计数并取消。确认保留了可用副本再切换版本。不要卸载存有唯一数据的旧版。若旧版仅支持 OPML，导出的订阅不含随想和阅读进度。
+
+- [APK 校验清单](https://github.com/MengyangGao/infoMatrix/releases/download/preview-0.3.0-2/InfoMatrix-android-release.SHA256SUMS) · [公钥证书](https://github.com/MengyangGao/infoMatrix/releases/download/preview-0.3.0-2/InfoMatrix-android-release.cer) · [签名记录](https://github.com/MengyangGao/infoMatrix/releases/download/preview-0.3.0-2/InfoMatrix-android-release.json)
+- 发布证书 SHA-256 为 `d2e974869d5927f85af67727d3a22df4964690f517c0013826b934ca34c7e99a`。校验时请使用 `apksigner verify --verbose --print-certs InfoMatrix-android-release.apk`，无需安装证书。
 
 ## 初次使用
 
@@ -44,3 +53,29 @@ Get-FileHash -Algorithm SHA256 .\InfoMatrix-windows-x64.zip
 ```
 
 出现问题时，可[提交问题](https://github.com/MengyangGao/infoMatrix/issues/new)并附系统版本、安装包文件名和复现步骤。请勿上传个人资料库、订阅密钥或完整备份。
+
+## 用 Homebrew 安装 macOS 预览版
+
+首次安装用下面两条命令。这个第三方 tap 直接指向 InfoMatrix 源码仓库，第二条命令指定单个软件包。无需另行安装 GitHub CLI 或登录 GitHub。
+
+```bash
+brew tap mengyanggao/infomatrix https://github.com/MengyangGao/infoMatrix.git
+brew install --cask mengyanggao/infomatrix/infomatrix@preview
+```
+
+安装前先备份资料库。预览版和稳定版都使用 `InfoMatrix.app`，只能保留一个。若“应用程序”中已有手动安装版，先核对版本与备份，避免强制覆盖。这个渠道不会替代 Apple 的公证。若系统拦截启动，可先用源码构建或等待公证版本。
+
+已通过 Homebrew 安装后，可在新版本发布时更新。
+
+```bash
+brew update
+brew upgrade --cask mengyanggao/infomatrix/infomatrix@preview
+```
+
+以下命令只卸载预览版应用，不要求清除资料库。
+
+```bash
+brew uninstall --cask mengyanggao/infomatrix/infomatrix@preview
+```
+
+不带 `@preview` 的 `infomatrix` 仍为旧稳定版。已升级的资料库不支持直接降级。预览版验证记录见 [Homebrew 安装测试](https://github.com/MengyangGao/infoMatrix/actions/runs/51893087522)。

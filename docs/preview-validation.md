@@ -12,7 +12,7 @@
 | Apple reader | The local Apple Silicon test run included 35 passing Swift tests with the optional live-feed test enabled. It exercised the C ABI, native service and submission handler against three public feeds. | Tests use temporary libraries. This does not test CloudKit or the system file picker on every device. |
 | Flutter reader | Real FFI round trips and widget tests exercise preview counts, cancel, confirm and invalid input. | Widget tests use a replacement file picker. |
 | Windows, Linux and macOS | CI extracts the exact desktop ZIP or tarball, starts the executable outside its own directory and checks a new SQLite library at a path with spaces and non-ASCII characters. The Linux and Windows jobs also run the bundled native library against fixture feeds. | A runner launch catches missing files and startup failures. It does not simulate a user's security policy or a full interactive session. |
-| Mobile | The Android packaging job checks APK signature validity and alignment. An iOS simulator build is included for developers. | No production Android key, physical-device iOS profile or store submission. |
+| Mobile | The Android packaging job checks APK signature validity and alignment. An iOS simulator build is included for developers. | Separate local Android signing after CI. No physical-device iOS profile or store submission. |
 | Distribution | The release check compares revision, build number, file size, SHA-256 and platform manifests. The Debian package and portable archive contain the same application executable, Rust core and Flutter libraries. | The Windows preview is unsigned. The macOS bundle has an ad-hoc signature and no Apple notarization. |
 
 ## Reproduction
@@ -41,3 +41,8 @@ All five manifests report a clean checkout of the same revision with source fing
 `7eac5a6d75298289002f357b89186be633f511be175f79e82098ecc36feece65`. The local source check matched that fingerprint. Explicit line endings in `.gitattributes` keep the Flutter and packaging inputs consistent on Windows. The platform packages differ and each has its own checksum.
 
 The macOS executable contains both arm64 and x86_64 slices. The download was checked with `codesign --verify --deep --strict`, `lipo -archs` and `hdiutil verify`. Both Apple packages include the compiled asset catalog and privacy manifest. These tests verify the packaged resources and integrity, without establishing notarization or store eligibility.
+
+
+### Android direct distribution
+
+The release-signed APK was produced locally from the verified 0.3.0 build 3000 preview using Google's apksig 8.13.2. All 77 payload entries were identical after excluding signature metadata. The APK is non-debuggable and has one release certificate. The published APK was downloaded without authentication and checked against the local file and the v2 and v3 signatures. This does not verify an upgrade from a differently signed build or a physical-device installation.
